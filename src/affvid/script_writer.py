@@ -114,7 +114,7 @@ def write_script(product: Product, hook_style: str, persona: Persona, client, le
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         )
         pin, pout = PRICES.get(resp.model, PRICES[MODEL])
-        ledger.add(CostEntry(run_id=run_id, item="script", provider="anthropic",
+        ledger.add(CostEntry(run_id=run_id, item=f"script:{persona.id}", provider="anthropic",
                              units=resp.usage.input_tokens + resp.usage.output_tokens, unit="tokens",
                              usd=resp.usage.input_tokens * pin / 1e6 + resp.usage.output_tokens * pout / 1e6))
         if resp.stop_reason == "refusal" or resp.parsed_output is None:
@@ -124,6 +124,73 @@ def write_script(product: Product, hook_style: str, persona: Persona, client, le
         if not problems:
             return Script(hook=d.hook, body=d.body, cta=d.cta, hook_style=hook_style,
                           title_text=d.title_text, kol=persona.id)
+        messages = messages + [
+            {"role": "assistant", "content": d.model_dump_json()},
+            {"role": "user", "content": "Viết lại, sửa các lỗi sau: " + "; ".join(problems)},
+        ]
+    raise ScriptError("Kịch bản vẫn sai sau khi thử lại: " + "; ".join(problems))
+
+
+class HookDraft(BaseModel):
+    style: str
+    hook: str
+
+
+class ScriptSetDraft(BaseModel):
+    hooks: list[HookDraft]
+    body: str
+    cta: str
+    title_text: str
+    highlights: list[str]
+
+
+def _set_prompt(product: Product, styles: list[str]) -> str:
+    base = _prompt(product, styles[0]).rsplit("\n\nKiểu mở đầu:", 1)[0]
+    kinds = "\n".join(f"- {s}: {HOOK_STYLES[s]}" for s in styles)
+    return (f"{base}\n\nViết {len(styles)} câu mở đầu (hooks), mỗi câu đúng một kiểu sau (style = mã kiểu):\n{kinds}\n"
+            "Dùng CHUNG một body, một cta, một title_text cho mọi câu mở đầu; body phải nối tự nhiên sau từng câu mở đầu.\n"
+            "highlights: 1-3 cụm từ khóa (giá viết bằng chữ, tính năng chính) TRÍCH NGUYÊN VĂN từ hook/body/cta để tô màu.")
+
+
+def write_script_set(product: Product, persona: Persona, client, ledger: CostLedger, run_id: str,
+                     styles: list[str] | None = None, other_names: list[str] | None = None) -> list[Script]:
+    """Một lần gọi Claude → một Script cho mỗi kiểu mở đầu, dùng chung thân bài, câu kết, tiêu đề."""
+    styles = list(styles or HOOK_STYLES)
+    bad = [s for s in styles if s not in HOOK_STYLES]
+    if bad:
+        raise ValueError(f"Kiểu mở đầu không hợp lệ: {bad}. Chọn: {list(HOOK_STYLES)}")
+    if other_names is None:
+        other_names = [p.name for p in load_all() if p.id != persona.id]
+    system = [{"type": "text", "text": SYSTEM}, {"type": "text", "text": _persona_block(persona)}]
+    messages = [{"role": "user", "content": _set_prompt(product, styles)}]
+    for attempt in range(2):
+        resp = client.beta.messages.parse(
+            model=MODEL, max_tokens=6000, system=system, messages=messages,
+            output_format=ScriptSetDraft, output_config={"effort": "medium"},
+            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+        )
+        pin, pout = PRICES.get(resp.model, PRICES[MODEL])
+        ledger.add(CostEntry(run_id=run_id, item=f"script:{persona.id}", provider="anthropic",
+                             units=resp.usage.input_tokens + resp.usage.output_tokens, unit="tokens",
+                             usd=resp.usage.input_tokens * pin / 1e6 + resp.usage.output_tokens * pout / 1e6))
+        if resp.stop_reason == "refusal" or resp.parsed_output is None:
+            raise ScriptError(f"Claude không trả kịch bản (stop_reason={resp.stop_reason})")
+        d: ScriptSetDraft = resp.parsed_output
+        by_style = {h.style: h.hook for h in d.hooks}
+        problems = []
+        missing = [s for s in styles if s not in by_style]
+        if missing or len(d.hooks) != len(by_style):
+            problems.append(f"cần đúng một câu mở đầu cho mỗi kiểu {styles}, đang thiếu {missing} hoặc bị trùng")
+        for s in styles:
+            if s in by_style:
+                one = ScriptDraft(hook=by_style[s], body=d.body, cta=d.cta, title_text=d.title_text)
+                problems += [f"[{s}] {p}" for p in _problems(one, persona.self_ref, other_names)]
+        problems = list(dict.fromkeys(problems))
+        if not problems:
+            spoken = unicodedata.normalize("NFC", " ".join([d.body, d.cta, *by_style.values()]))
+            hl = [h for h in (unicodedata.normalize("NFC", x).strip() for x in d.highlights) if h and h.lower() in spoken.lower()][:3]
+            return [Script(hook=by_style[s], body=d.body, cta=d.cta, hook_style=s, title_text=d.title_text,
+                           kol=persona.id, highlights=hl) for s in styles]
         messages = messages + [
             {"role": "assistant", "content": d.model_dump_json()},
             {"role": "user", "content": "Viết lại, sửa các lỗi sau: " + "; ".join(problems)},

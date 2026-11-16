@@ -34,7 +34,7 @@ def test_write_script_parses_and_logs_cost(demo_product, tmp_path, linh):
     assert s.hook == GOOD.hook and s.hook_style == "gia_soc" and s.title_text == GOOD.title_text
     assert "Máy xay sinh tố cầm tay mini" in str(client.calls[0]["messages"])
     [e] = led.entries()
-    assert e.item == "script" and e.provider == "anthropic"
+    assert e.item == "script:linh" and e.provider == "anthropic"
     assert e.usd == pytest.approx(1000 * 4 / 1e6 + 500 * 20 / 1e6)
 
 
@@ -156,3 +156,55 @@ def test_common_compounds_not_treated_as_names(text):
 
 def test_real_name_still_detected():
     assert find_other_names("Link ở bình luận, Linh chỉ rồi đó", ["Linh"]) == ["Linh"]
+
+
+from affvid.script_writer import HookDraft, ScriptSetDraft, write_script_set  # noqa: E402
+
+SET_GOOD = ScriptSetDraft(
+    hooks=[HookDraft(style="gia_soc", hook="Một trăm chín mươi chín nghìn mà xay ngon vậy đó mọi người"),
+           HookDraft(style="van_de_giai_phap", hook="Sáng nào cũng vội mà vẫn muốn có ly sinh tố"),
+           HookDraft(style="so_sanh", hook="Máy xay to thì cồng kềnh, cái này nhỏ gọn hơn hẳn")],
+    body="Cối ba trăm tám mươi mi li lít, sạc USB, mang đi làm cực tiện.",
+    cta="Link ở bình luận nha mọi người", title_text="Máy xay mini 199k",
+    highlights=["một trăm chín mươi chín nghìn", "sạc USB"])
+
+
+def test_script_set_returns_one_script_per_style_sharing_body(linh, demo_product, tmp_path):
+    out = write_script_set(demo_product, linh, FakeClient([SET_GOOD]), CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert [s.hook_style for s in out] == ["gia_soc", "van_de_giai_phap", "so_sanh"]
+    assert len({(s.body, s.cta, s.title_text) for s in out}) == 1
+    assert all(s.kol == "linh" for s in out)
+    assert out[1].hook.startswith("Sáng nào")
+
+
+def test_script_set_missing_style_triggers_retry(linh, demo_product, tmp_path):
+    missing = SET_GOOD.model_copy(update={"hooks": SET_GOOD.hooks[:2]})
+    client = FakeClient([missing, SET_GOOD])
+    write_script_set(demo_product, linh, client, CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert len(client.calls) == 2
+
+
+def test_script_set_claim_in_one_hook_triggers_retry(linh, demo_product, tmp_path):
+    bad_hooks = [SET_GOOD.hooks[0], HookDraft(style="van_de_giai_phap", hook="Linh đang dùng cái này mỗi sáng"), SET_GOOD.hooks[2]]
+    client = FakeClient([SET_GOOD.model_copy(update={"hooks": bad_hooks}), SET_GOOD])
+    write_script_set(demo_product, linh, client, CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert len(client.calls) == 2
+
+
+def test_highlights_not_in_text_are_dropped(linh, demo_product, tmp_path):
+    d = SET_GOOD.model_copy(update={"highlights": ["một trăm chín mươi chín nghìn", "không có thật"]})
+    out = write_script_set(demo_product, linh, FakeClient([d]), CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert out[0].highlights == ["một trăm chín mươi chín nghìn"]
+
+
+def test_highlights_match_after_nfc(linh, demo_product, tmp_path):
+    import unicodedata
+    d = SET_GOOD.model_copy(update={"highlights": [unicodedata.normalize("NFD", "sạc USB")]})
+    out = write_script_set(demo_product, linh, FakeClient([d]), CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert out[0].highlights == ["sạc USB"]
+
+
+def test_script_set_cost_logged_under_kol(linh, demo_product, tmp_path):
+    led = CostLedger(tmp_path / "c.jsonl")
+    write_script_set(demo_product, linh, FakeClient([SET_GOOD]), led, "r1")
+    assert [e.item for e in led.entries()] == ["script:linh"]

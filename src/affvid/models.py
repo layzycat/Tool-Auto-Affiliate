@@ -38,6 +38,7 @@ class Script(BaseModel):
     hook_style: str
     title_text: str
     kol: str = ""
+    highlights: list[str] = []
 
 
 class AudioClip(BaseModel):
