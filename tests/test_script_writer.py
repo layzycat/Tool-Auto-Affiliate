@@ -109,3 +109,50 @@ def test_persona_block_in_system_prompt(linh, demo_product, tmp_path):
 def test_script_records_kol_id(linh, demo_product, tmp_path):
     s = write_script(demo_product, "gia_soc", linh, FakeClient([GOOD]), CostLedger(tmp_path / "c.jsonl"), "r1")
     assert s.kol == "linh"
+
+
+from affvid.script_writer import find_claims, find_other_names  # noqa: E402
+
+SHOULD_FLAG = [
+    ("Linh", "Linh đang dùng cái này nè"), ("Minh", "Minh mua rồi nè anh em"),
+    ("Linh", "Linh sử dụng được một tháng"), ("Minh", "Minh đã sử dụng hai tuần"),
+    ("Linh", "Linh đã thử rồi"), ("Linh", "Linh dùng được hai tuần rồi"),
+    ("Minh", "Minh xài mấy tháng nay"), ("Linh", "Linh có một cái ở nhà"),
+    ("Linh", "Linh dùng thử rồi nè"), ("Linh", "mình xài rồi thấy ổn lắm"), ("Linh", "Đã mua về dùng một tuần"),
+    ("Linh", "Linh đã dùng rồi"),
+]
+SHOULD_PASS = [
+    ("Linh", "Hơn mười nghìn người đã mua và khen"), ("Linh", "Người đã dùng chấm năm sao"),
+    ("Linh", "Nhiều chị em từng dùng đều khen"), ("Linh", "Mọi người nên dùng thử nha"),
+    ("Linh", "Shop có cho dùng thử"), ("Linh", "Dùng rồi là mê luôn"),
+    ("Linh", "Linh thử so giá ba shop rồi"), ("Minh", "Máy thông minh đang dùng chip mới"),
+    ("Minh", "Anh em đã mua đều khen"),
+]
+
+
+@pytest.mark.parametrize("self_ref,text", SHOULD_FLAG)
+def test_claims_flagged(self_ref, text):
+    import unicodedata
+    assert find_claims(text, self_ref)
+    assert find_claims(unicodedata.normalize("NFD", text), self_ref)  # chữ tổ hợp dạng NFD vẫn bị bắt
+
+
+@pytest.mark.parametrize("self_ref,text", SHOULD_PASS)
+def test_review_quotes_not_flagged(self_ref, text):
+    assert find_claims(text, self_ref) == []
+
+
+def test_retry_message_quotes_offending_phrase(linh, demo_product, tmp_path):
+    client = FakeClient([GOOD.model_copy(update={"body": "Linh đang dùng cái này nè"}), GOOD])
+    write_script(demo_product, "gia_soc", linh, client, CostLedger(tmp_path / "c.jsonl"), "r1")
+    assert "Linh đang dùng" in str(client.calls[1]["messages"][-1])
+
+
+@pytest.mark.parametrize("text", ["Linh hoạt gấp gọn, mang đi đâu cũng được", "Linh kiện chắc chắn",
+                                  "Minh bạch giá, không phụ phí"])
+def test_common_compounds_not_treated_as_names(text):
+    assert find_other_names(text, ["Linh", "Minh"]) == []
+
+
+def test_real_name_still_detected():
+    assert find_other_names("Link ở bình luận, Linh chỉ rồi đó", ["Linh"]) == ["Linh"]

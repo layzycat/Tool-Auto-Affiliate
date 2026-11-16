@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from pydantic import BaseModel
 
@@ -33,14 +34,41 @@ Quy tắc bắt buộc:
 - Trung thực: KOL là nhân vật AI, KHÔNG BAO GIỜ nói đã dùng thử, đã mua, đang dùng hay sở hữu sản phẩm.
   Chỉ nói kiểu "soi đánh giá", "so giá", "điểm đáng mua" dựa trên thông tin sản phẩm."""
 
-CLAIM_PATTERNS = [
-    r"(đã|từng)\s+(dùng|xài|mua)",
-    r"dùng thử",
-    r"xài thử",
-    r"(dùng|xài)\s+rồi",
-    r"mua về (dùng|xài)",
-]
-_CLAIMS = [re.compile(p, re.IGNORECASE) for p in CLAIM_PATTERNS]
+# Câu "KOL đã dùng/mua/sở hữu" phải gắn với người nói (tên KOL, "mình", "tôi") để không bắt nhầm
+# câu trích đánh giá như "nhiều người đã mua". Động từ, trạng từ không phân biệt hoa thường;
+# tên KOL phân biệt hoa thường (tránh "thông minh", "linh kiện").
+_V = r"(?i:dùng|xài|sử dụng|mua|thử|test|trải nghiệm)"
+_V_OWN = r"(?i:dùng|xài|sử dụng|mua)"
+_MARK = r"(?i:đã|đang|từng|vừa|mới)"
+
+
+def _claim_regexes(self_ref: str) -> list[re.Pattern]:
+    spk = rf"(?:\b(?:{re.escape(self_ref)}|[Mm]ình|[Tt]ôi)\b)"
+    start = r"(?:^|[.!?,;:]\s*)"
+    also = r"(?:\s+(?i:cũng))?"
+    return [re.compile(p) for p in (
+        rf"{spk}{also}\s+{_MARK}\s+{_V}\b",                                  # Linh đang dùng / Minh đã thử
+        rf"{spk}{also}\s+{_V_OWN}(?:\s+\S+){{0,4}}?\s+(?i:rồi|nay)\b",           # Minh mua rồi / Linh dùng được hai tuần rồi
+        rf"{spk}{also}\s+{_V}\s+(?i:được|thử)\b",                              # Linh sử dụng được / Linh dùng thử
+        rf"{spk}\s+(?i:có|sở hữu)\s+(?i:một|1|mấy|hai)?\s*(?i:cái|chiếc|bộ)\b",   # Linh có một cái
+        rf"{start}{_MARK}\s+{_V}\b",                                          # (chủ ngữ ẩn) Đã mua về dùng
+    )]
+
+
+def find_claims(text: str, self_ref: str) -> list[str]:
+    """Các cụm KOL tự nhận đã dùng/mua/sở hữu sản phẩm."""
+    text = unicodedata.normalize("NFC", text)
+    return [m.group(0).strip(" .,!?;:") for r in _claim_regexes(unicodedata.normalize("NFC", self_ref))
+            for m in r.finditer(text)]
+
+
+# Từ ghép thông dụng bắt đầu bằng tên KOL, không phải xưng tên.
+_NAME_COMPOUNDS = r"(?i:hoạt|kiện|động|tinh|bạch|họa|hoạ|chứng|mẫn|thiêng|tính|đạo)"
+
+
+def find_other_names(text: str, names: list[str]) -> list[str]:
+    text = unicodedata.normalize("NFC", text)
+    return [n for n in names if re.search(rf"\b{re.escape(n)}\b(?!\s+{_NAME_COMPOUNDS}\b)", text)]
 
 
 def _persona_block(p: Persona) -> str:
@@ -92,7 +120,7 @@ def write_script(product: Product, hook_style: str, persona: Persona, client, le
         if resp.stop_reason == "refusal" or resp.parsed_output is None:
             raise ScriptError(f"Claude không trả kịch bản (stop_reason={resp.stop_reason})")
         d: ScriptDraft = resp.parsed_output
-        problems = _problems(d, other_names)
+        problems = _problems(d, persona.self_ref, other_names)
         if not problems:
             return Script(hook=d.hook, body=d.body, cta=d.cta, hook_style=hook_style,
                           title_text=d.title_text, kol=persona.id)
@@ -103,14 +131,13 @@ def write_script(product: Product, hook_style: str, persona: Persona, client, le
     raise ScriptError("Kịch bản vẫn sai sau khi thử lại: " + "; ".join(problems))
 
 
-def _problems(d: ScriptDraft, other_names: list[str]) -> list[str]:
+def _problems(d: ScriptDraft, self_ref: str, other_names: list[str]) -> list[str]:
     out = []
-    spoken = " ".join((d.hook, d.body, d.cta))
-    if any(c.search(spoken) for c in _CLAIMS):
-        out.append("không được nói đã dùng thử/mua/sở hữu sản phẩm (KOL là nhân vật AI)")
-    for name in other_names:
-        if re.search(rf"\b{re.escape(name)}\b", spoken):
-            out.append(f"sai xưng hô: lời đọc nhắc tên {name}, phải xưng đúng tên KOL dẫn video")
+    spoken = ". ".join((d.hook, d.body, d.cta))  # mỗi phần là một câu riêng
+    for phrase in find_claims(spoken, self_ref):
+        out.append(f"không được nói \"{phrase}\" như thể KOL đã dùng thử/mua/sở hữu sản phẩm (KOL là nhân vật AI)")
+    for name in find_other_names(spoken, other_names):
+        out.append(f"sai xưng hô: lời đọc nhắc tên {name}, phải xưng đúng tên KOL dẫn video")
     if any(_DIGIT.search(t) for t in (d.hook, d.body, d.cta)):
         out.append("còn chữ số trong hook/body/cta, mọi con số phải viết bằng chữ")
     if len(d.title_text) > TITLE_MAX:

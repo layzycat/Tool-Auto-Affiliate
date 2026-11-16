@@ -51,11 +51,14 @@ def run_prototype(product_dir: Path, tts_names: list[str], lipsync_names: list[s
     ledger = CostLedger(run_dir / "costs.jsonl")
     rate = settings.usd_to_vnd
     client = _claude_client(settings)
-    personas = candidates if kols else [pick_kol(product, candidates, client, ledger, run_id, {})]
-
     rows: list[dict] = []
     scripts = {}
     errors: list[str] = []
+    try:
+        personas = candidates if kols else [pick_kol(product, candidates, client, ledger, run_id, {})]
+    except Exception as e:  # noqa: BLE001 - vẫn ghi báo cáo
+        personas = []
+        errors.append(f"Lỗi khi tự chọn KOL: {e}")
     for persona in personas:
         k = persona.id
         try:
@@ -132,7 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hook", default="gia_soc", choices=list(HOOK_STYLES))
     ap.add_argument("--kol", nargs="+", default=None, help="id KOL (linh minh). Bỏ trống = tự chọn theo sản phẩm")
     a = ap.parse_args(argv)
-    report = run_prototype(a.product_dir, a.tts, a.lipsync, a.hook, load_settings(), kols=a.kol)
+    try:
+        report = run_prototype(a.product_dir, a.tts, a.lipsync, a.hook, load_settings(), kols=a.kol)
+    except (FileNotFoundError, ValueError) as e:  # thiếu ảnh mặt, KOL không tồn tại, sản phẩm thiếu ảnh...
+        print(f"Lỗi: {e}", file=sys.stderr)
+        return 2
     print(f"Báo cáo: {report}")
     return 0 if any(report.parent.glob("*.mp4")) else 1
 

@@ -32,7 +32,7 @@ def test_generates_n_candidates_with_fictional_prompt(tmp_path, png_bytes, linh)
     led = CostLedger(tmp_path / "c.jsonl")
     files = generate_face_candidates(linh, n, Settings(_env_file=None, fal_api_key="fk"), tmp_path / "out", led, "r1",
                                      poll_interval=0)
-    assert [f.name for f in files] == ["linh_cand_1.png", "linh_cand_2.png", "linh_cand_3.png"]
+    assert [f.name for f in files] == ["linh_cand_r1_1.png", "linh_cand_r1_2.png", "linh_cand_r1_3.png"]
     assert all(f.exists() for f in files)
     bodies = [json.loads(c.request.content) for c in sub.calls]
     assert len(bodies) == n and len({b["seed"] for b in bodies}) == n
@@ -43,3 +43,23 @@ def test_generates_n_candidates_with_fictional_prompt(tmp_path, png_bytes, linh)
 def test_missing_fal_key_raises(tmp_path, linh):
     with pytest.raises(ProviderError, match="FAL_API_KEY"):
         generate_face_candidates(linh, 2, Settings(_env_file=None), tmp_path, CostLedger(tmp_path / "c"), "r1")
+
+
+@respx.mock
+def test_rerun_uses_new_seeds_and_does_not_overwrite(tmp_path, png_bytes, linh):
+    def routes(tag):
+        respx.post(f"https://queue.fal.run/{FACE_MODEL}").mock(return_value=httpx.Response(200, json={
+            "request_id": tag, "status_url": f"https://queue.fal.run/s/{tag}", "response_url": f"https://queue.fal.run/r/{tag}"}))
+        respx.get(f"https://queue.fal.run/s/{tag}").mock(return_value=httpx.Response(200, json={"status": "COMPLETED"}))
+        respx.get(f"https://queue.fal.run/r/{tag}").mock(return_value=httpx.Response(200, json={"images": [{"url": f"https://cdn.fal/{tag}.png"}]}))
+        respx.get(f"https://cdn.fal/{tag}.png").mock(return_value=httpx.Response(200, content=png_bytes))
+    s = Settings(_env_file=None, fal_api_key="fk")
+    routes("a")
+    f1 = generate_face_candidates(linh, 1, s, tmp_path, CostLedger(tmp_path / "c"), "run1", poll_interval=0)
+    seed1 = json.loads(respx.routes[0].calls[0].request.content)["seed"]
+    respx.clear()
+    routes("b")
+    f2 = generate_face_candidates(linh, 1, s, tmp_path, CostLedger(tmp_path / "c"), "run2", poll_interval=0)
+    seed2 = json.loads(respx.routes[0].calls[0].request.content)["seed"]
+    assert seed1 != seed2
+    assert f1[0] != f2[0] and f1[0].exists() and f2[0].exists()

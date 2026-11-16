@@ -137,3 +137,21 @@ def test_all_fail_cli_exits_1(setup, monkeypatch):
     assert proto.main([str(product_dir), "--tts", "fpt", "--lipsync", "fal", "--kol", "linh"]) == 1
     [report] = list(Path(settings.output_dir).glob("*/report.md"))
     assert "fal: hết hạn mức" in report.read_text("utf-8")
+
+
+def test_auto_pick_failure_still_writes_report(setup, monkeypatch):
+    settings, product_dir, _, _ = setup
+    def boom(*a):
+        raise RuntimeError("API lỗi khi chọn KOL")
+    monkeypatch.setattr(proto, "pick_kol", boom)
+    report = proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings)
+    assert "API lỗi khi chọn KOL" in report.read_text("utf-8")
+
+
+def test_cli_missing_face_prints_message_no_traceback(setup, monkeypatch, capsys):
+    settings, product_dir, kol_dir, _ = setup
+    (kol_dir / "linh_face.png").unlink()
+    monkeypatch.setattr(proto, "load_settings", lambda: settings)
+    assert proto.main([str(product_dir), "--kol", "linh"]) == 2
+    out = capsys.readouterr()
+    assert "Chưa có ảnh gương mặt của Linh" in out.out + out.err and "Traceback" not in out.err

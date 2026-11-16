@@ -5,6 +5,7 @@ Ví dụ:  uv run python -m affvid.faces linh --n 4
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +41,7 @@ def generate_face_candidates(persona: Persona, n: int, settings: Settings, out_d
     with httpx.Client(timeout=120, headers={"Authorization": f"Key {settings.fal_api_key}"}) as http:
         for i in range(1, n + 1):
             r = http.post(f"https://queue.fal.run/{FACE_MODEL}",
-                          json={"prompt": _prompt(persona), "aspect_ratio": "9:16", "seed": 1000 + i,
+                          json={"prompt": _prompt(persona), "aspect_ratio": "9:16", "seed": random.randrange(1, 2**31),
                                 "num_images": 1, "output_format": "png"})
             if r.status_code >= 400:
                 raise ProviderError(f"fal: tạo ảnh lỗi HTTP {r.status_code} {r.text[:200]}")
@@ -56,7 +57,7 @@ def generate_face_candidates(persona: Persona, n: int, settings: Settings, out_d
 
             poll("fal", check, poll_interval, timeout_s)
             url = http.get(job["response_url"]).json()["images"][0]["url"]
-            dst = out_dir / f"{persona.id}_cand_{i}.png"
+            dst = out_dir / f"{persona.id}_cand_{run_id}_{i}.png"  # chạy lại không ghi đè
             download("fal", url, dst)
             ledger.add(CostEntry(run_id=run_id, item="face", provider="fal", units=1, unit="image", usd=USD_PER_IMAGE))
             files.append(dst)
@@ -69,7 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--n", type=int, default=4)
     a = ap.parse_args(argv)
     settings = load_settings()
-    persona = load_persona(a.kol)
+    try:
+        persona = load_persona(a.kol)
+    except ValueError as e:
+        print(f"Lỗi: {e}", file=sys.stderr)
+        return 2
     out = Path(settings.output_dir) / "faces"
     run_id = "faces-" + datetime.now().strftime("%Y%m%d-%H%M%S")
     files = generate_face_candidates(persona, a.n, settings, out, CostLedger(out / "costs.jsonl"), run_id)
