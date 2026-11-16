@@ -1,0 +1,35 @@
+"""Cấu hình đọc từ .env."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore",
+                                      env_ignore_empty=True)
+
+    anthropic_api_key: str | None = None
+    fpt_api_key: str | None = None
+    elevenlabs_api_key: str | None = None
+    # Giọng mặc định là giọng mẫu; nên chọn một giọng tiếng Việt trong Voice Library.
+    elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"
+    fal_api_key: str | None = None
+    heygen_api_key: str | None = None
+    # Telegram bot (giai đoạn 2): token từ @BotFather, chat ID của chủ dự án
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    # Web theo dõi trên tên miền (giai đoạn 2): Cloudflare Tunnel + Access, trang link trên Cloudflare Pages
+    web_domain: str | None = None
+    link_page_domain: str | None = None
+    web_allowed_email: str | None = None
+    cloudflare_api_token: str | None = None
+    cloudflare_account_id: str | None = None
+    usd_to_vnd: float = 26000
+    monthly_budget_vnd: int = 1_000_000
+    output_dir: Path = Path("output")
+
+
+def load_settings() -> Settings:
+    return Settings()
