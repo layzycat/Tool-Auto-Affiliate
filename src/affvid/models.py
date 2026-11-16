@@ -41,9 +41,16 @@ class Script(BaseModel):
     highlights: list[str] = []
 
 
+class Word(BaseModel):
+    text: str
+    start: float
+    end: float
+
+
 class AudioClip(BaseModel):
     path: Path
     duration_s: float
+    words: list[Word] | None = None
 
 
 class VideoClip(BaseModel):
