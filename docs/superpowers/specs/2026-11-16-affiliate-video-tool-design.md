@@ -1,6 +1,6 @@
 # Tool tự động làm video affiliate bằng avatar AI — Thiết kế
 
-Ngày: 2026-11-16 · Trạng thái: đã duyệt, cập nhật mục 7.3 (hai KOL) chờ duyệt
+Ngày: 2026-11-16 · Trạng thái: đã duyệt đến mục 7.3; mục 7.9 (ngang tầm tool thương mại) chờ duyệt
 
 ## 1. Mục đích và lý do
 
@@ -214,6 +214,42 @@ Chỉ chi tiền ở chỗ người xem thấy rõ (avatar, giọng đọc, câu
 dùng công cụ miễn phí. Ưu tiên dịch vụ **trả theo lượt dùng** thay vì thuê bao cố định
 khi đang thử nghiệm.
 
+### 7.9 Ngang tầm tool thương mại (chủ dự án chọn, cập nhật 2026-11-16)
+
+Sau khi so sánh với Creatify, Arcads, HeyGen, CapCut (xem `docs/research/2026-11-16-so-sanh-tool-video-ai.md`),
+chủ dự án chọn bổ sung cả 3 tính năng sau.
+
+**A. KOL cầm sản phẩm**
+- Thêm bước ghép ảnh: *ảnh mặt KOL + ảnh sản phẩm* → ảnh dọc 9:16 KOL cầm sản phẩm, bằng một
+  model sửa ảnh nhận nhiều ảnh đầu vào (người xây chọn, so sánh chất lượng và giá).
+- Ảnh này dùng cho đoạn avatar **mở đầu**; đoạn kết dùng ảnh mặt thường (giảm rủi ro sản phẩm méo).
+- Lưu lại theo cặp (KOL, sản phẩm) để các biến thể câu mở đầu dùng chung, không tạo lại.
+- Ảnh ghép hiện trên Telegram/web khi duyệt. Ghép lỗi hoặc chủ dự án bấm "bỏ ảnh cầm" →
+  quay về ảnh mặt thường, video vẫn ra.
+- Sản phẩm trong ảnh phải nhận ra được (đúng màu, đúng hình dáng). Không vẽ thêm logo hay chữ.
+- Hình ảnh "cầm sản phẩm" là minh họa quảng cáo của nhân vật AI (kênh đã ghi rõ là AI). Lời đọc vẫn
+  giữ nguyên tắc trung thực ở mục 7.3: không nói đã dùng hay sở hữu.
+
+**B. Nhiều câu mở đầu cho cùng sản phẩm**
+- Mỗi sản phẩm viết **3 câu mở đầu** khác kiểu (giá sốc, vấn đề → giải pháp, so sánh), dùng chung
+  một thân bài và một câu kết.
+- Mỗi biến thể chỉ tạo thêm: giọng đọc câu mở đầu + 5–8 giây avatar mở đầu, rồi ghép. Thân bài,
+  câu kết, đoạn avatar kết dùng lại.
+- Chủ dự án duyệt từng biến thể. Các biến thể **không** đăng cùng ngày trên cùng nền tảng (tránh bị
+  coi là trùng lặp). Theo dõi hiệu quả theo kiểu câu mở đầu (mục 7.5).
+- Báo cáo ghi chi phí riêng cho biến thể đầu và mỗi biến thể thêm.
+
+**C. Phụ đề động + nhạc nền**
+- Phụ đề hiện **1–3 từ mỗi lần**, từ đang đọc được tô màu; giá và 1–3 từ khóa do Claude đánh dấu
+  trong kịch bản được tô màu nổi bật. Font hỗ trợ tiếng Việt, chữ không tràn khung.
+- Mốc thời gian từng từ: dùng mốc của dịch vụ giọng đọc nếu có (ElevenLabs có); không có (FPT.AI)
+  thì ước lượng theo độ dài từng âm tiết trong đoạn audio.
+- Nhạc nền lấy từ thư mục nhạc **chủ dự án tự bỏ vào** (nhạc miễn bản quyền hoặc có giấy phép;
+  tool không tự tải nhạc). Nhạc tự nhỏ đi khi có giọng nói, âm lượng không lấn giọng.
+- Âm thanh nhấn nhá ngắn: tiếng "vút" khi chuyển cảnh, tiếng "ting" khi hiện giá. Lấy từ thư mục
+  âm thanh của chủ dự án.
+- Thiếu nhạc hoặc âm thanh → video vẫn ra, không có nhạc.
+
 ## 8. Để người xây quyết
 
 Các lựa chọn công nghệ dưới đây là **đề xuất của người viết thiết kế**, chưa được chủ
@@ -250,5 +286,6 @@ Tool không thay chủ dự án làm được những việc sau:
 - Đăng ký tài khoản và API key cho các dịch vụ AI. Nhập key vào file cấu hình trên máy.
 - Xin duyệt API của TikTok và Google (khi muốn đăng tự động).
 - Tạo Telegram bot qua @BotFather và đưa token vào file cấu hình.
+- Bỏ vài bản nhạc nền và âm thanh ngắn (miễn bản quyền hoặc có giấy phép) vào thư mục nhạc của tool.
 - Chuyển DNS của tên miền sang Cloudflare (miễn phí, vẫn giữ tên miền ở nhà đăng ký
   hiện tại) và tạo tài khoản Cloudflare.
