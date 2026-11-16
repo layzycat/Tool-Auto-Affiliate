@@ -1,0 +1,67 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from affvid.config import Settings
+from affvid.store import Store
+from affvid.web import create_app
+
+S = Settings(_env_file=None, web_domain="app.example.vn", web_allowed_email="me@example.vn")
+
+
+@pytest.fixture
+def env(tmp_path):
+    store = Store(tmp_path / "a.db")
+    v = tmp_path / "v.mp4"
+    v.write_bytes(b"mp4data")
+    vid = store.add_video(run_id="r", kol="linh", product_name="Máy <script>alert(1)</script> xay", affiliate_url="https://s.shopee.vn/x",
+                          style="gia_soc", tts="fpt", lipsync="fal", path=v, cost_vnd=7540, holding=True)
+    return store, vid, TestClient(create_app(store, S), base_url="http://localhost")
+
+
+def test_queue_lists_pending_escaped(env):
+    store, vid, c = env
+    r = c.get("/")
+    assert r.status_code == 200 and f"/media/{vid}" in r.text
+    assert "<script>alert(1)</script>" not in r.text and "&lt;script&gt;" in r.text
+
+
+def test_approve_via_web(env):
+    store, vid, c = env
+    r = c.post(f"/videos/{vid}/approve", follow_redirects=False)
+    assert r.status_code == 303 and store.get(vid).status == "approved"
+    assert "Đăng tay" in c.get(r.headers["location"]).text
+
+
+def test_reject_and_redo_via_web(env):
+    store, vid, c = env
+    c.post(f"/videos/{vid}/reject")
+    assert store.get(vid).status == "rejected"
+    c.post(f"/videos/{vid}/redo")
+    assert store.get(vid).status == "redo"
+
+
+def test_access_checks_on_domain(env):
+    store, _, _ = env
+    app = create_app(store, S)
+    c = TestClient(app, base_url="http://app.example.vn")
+    assert c.get("/").status_code == 403
+    assert c.get("/", headers={"Cf-Access-Authenticated-User-Email": "other@x.vn"}).status_code == 403
+    assert c.get("/", headers={"Cf-Access-Authenticated-User-Email": "Me@Example.vn"}).status_code == 200
+    assert TestClient(app, base_url="http://evil.com").get("/").status_code == 403
+    assert TestClient(app, base_url="http://127.0.0.1:8787").get("/").status_code == 200
+
+
+def test_media(env):
+    _, vid, c = env
+    assert c.get(f"/media/{vid}").content == b"mp4data"
+    assert c.get("/media/999").status_code == 404
+
+
+def test_stats_form_and_page(env):
+    store, vid, c = env
+    store.add_cost("r", "x", 312000, at="2026-11-16T00:00:00")
+    r = c.post("/stats", data={"video_id": vid, "platform": "facebook", "date": "2026-11-16", "views": 1900,
+                               "clicks": 40, "orders": 3, "commission_vnd": 45000})
+    assert r.status_code == 200
+    page = c.get("/stats").text
+    assert "1.900" in page and "45.000 đ" in page and "Linh" in page
