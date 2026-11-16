@@ -22,7 +22,9 @@ def post_video(page_id: str, token: str, video: Path, description: str, first_co
         c = httpx.post(f"https://graph.facebook.com/{API}/{video_id}/comments",
                        data={"message": first_comment, "access_token": token}, timeout=60)
         if c.status_code >= 400:
-            raise ProviderError(f"facebook: đã đăng video {video_id} nhưng bình luận link lỗi HTTP {c.status_code}")
+            err = ProviderError(f"facebook: đã đăng video {video_id} nhưng bình luận link lỗi HTTP {c.status_code}")
+            err.video_id = video_id  # video đã lên Page, không được đăng lại
+            raise err
         return video_id
     except httpx.HTTPError as e:
         raise ProviderError(f"facebook: lỗi mạng {e}") from e

@@ -76,3 +76,15 @@ def test_unknown_id(env):
     store, _ = env
     assert "Không tìm thấy" in actions.approve(store, FB, 999)
     assert "Không tìm thấy" in actions.reject(store, 999)
+
+
+@respx.mock
+def test_comment_failure_marks_posted_to_avoid_duplicate(env):
+    store, vid = env
+    up = respx.post(UP).mock(return_value=httpx.Response(200, json={"id": "VID9"}))
+    respx.post(CM).mock(return_value=httpx.Response(500))
+    msg = actions.approve(store, FB, vid)
+    row = store.get(vid)
+    assert row.status == "posted" and row.fb_post_id == "VID9" and "bình luận" in msg
+    actions.approve(store, FB, vid)
+    assert up.call_count == 1

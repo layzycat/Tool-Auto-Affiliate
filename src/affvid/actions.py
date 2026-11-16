@@ -30,6 +30,11 @@ def approve(store: Store, settings: Settings, video_id: int) -> str:
             post_id = facebook.post_video(settings.fb_page_id, settings.fb_page_token, row.path,
                                           caption_for(row), first_comment(row))
         except ProviderError as e:
+            posted_id = getattr(e, "video_id", None)
+            if posted_id:
+                store.set_status(video_id, "posted", fb_post_id=posted_id, error=str(e))
+                return (f"Video #{video_id} đã lên Facebook Page nhưng bình luận link bị lỗi. "
+                        f"Hãy bình luận tay: {first_comment(row)}")
             store.set_status(video_id, "approved", error=str(e))
             return f"Đăng Facebook lỗi: {e}. Video #{video_id} vẫn ở trạng thái đã duyệt."
         store.set_status(video_id, "posted", fb_post_id=post_id)
