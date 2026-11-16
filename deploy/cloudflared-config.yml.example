@@ -1,0 +1,7 @@
+# Chép thành ~/.cloudflared/config.yml rồi sửa 3 chỗ <...>
+tunnel: <TUNNEL_ID>
+credentials-file: /Users/<ten-may>/.cloudflared/<TUNNEL_ID>.json
+ingress:
+  - hostname: <WEB_DOMAIN>          # ví dụ app.tenmien.vn
+    service: http://127.0.0.1:8787
+  - service: http_status:404
