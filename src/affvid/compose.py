@@ -1,6 +1,7 @@
 """Ghép video 9:16: avatar (đầu/cuối) + ảnh sản phẩm (giữa) + phụ đề, bằng FFmpeg."""
 from __future__ import annotations
 
+import random
 import re
 import subprocess
 import unicodedata
@@ -135,16 +136,42 @@ def _groups(words: list[Word]) -> list[list[int]]:
     return groups
 
 
-def build_dynamic_subtitles(script: Script, parts: list[tuple[str, float, list[Word] | None]], out: Path,
-                            font: Path) -> Path:
-    """Phụ đề 1-3 từ mỗi lần, từ đang đọc màu vàng, từ khóa (script.highlights) màu xanh lá và to hơn."""
+def _timeline(parts: list[tuple[str, float, list[Word] | None]]) -> list[Word]:
     words: list[Word] = []
     offset = 0.0
     for text, dur, given in parts:
         ws = given or estimate_word_times(text, dur)
         words += [Word(text=w.text, start=offset + min(w.start, dur), end=offset + min(w.end, dur)) for w in ws]
         offset += dur
-    total = offset
+    return words
+
+
+AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".aac", ".ogg"}
+
+
+def pick_music(music_dir: Path, rng: random.Random) -> Path | None:
+    d = Path(music_dir)
+    files = sorted(p for p in d.iterdir() if p.suffix.lower() in AUDIO_EXTS) if d.is_dir() else []
+    return rng.choice(files) if files else None
+
+
+def find_sfx(sfx_dir: Path) -> dict[str, Path]:
+    d = Path(sfx_dir)
+    if not d.is_dir():
+        return {}
+    out: dict[str, Path] = {}
+    for p in sorted(d.iterdir()):
+        for key in ("whoosh", "ting"):
+            if p.suffix.lower() in AUDIO_EXTS and p.stem.lower().startswith(key) and key not in out:
+                out[key] = p
+    return out
+
+
+def build_dynamic_subtitles(script: Script, parts: list[tuple[str, float, list[Word] | None]], out: Path,
+                            font: Path) -> Path:
+    """Phụ đề 1-3 từ mỗi lần, từ đang đọc màu vàng, từ khóa (script.highlights) màu xanh lá và to hơn."""
+    words = _timeline(parts)
+    total = sum(p[1] for p in parts)
     hl = _highlight_indices(words, script.highlights)
     group_of = {i: g for g in _groups(words) for i in g}
     events = [f"Dialogue: 1,{_ts(0)},{_ts(parts[0][1])},Title,,0,0,0,,{_esc(wrap_title(script.title_text))}"]
@@ -194,7 +221,8 @@ def _flatten(images: list[Path], work: Path) -> list[Path]:
 
 def compose_video(script: Script, intro: VideoClip, body_audio: AudioClip, outro: VideoClip,
                   images: list[Path], out_path: Path, font: Path,
-                  intro_audio: AudioClip | None = None, outro_audio: AudioClip | None = None) -> VideoClip:
+                  intro_audio: AudioClip | None = None, outro_audio: AudioClip | None = None,
+                  music: Path | None = None, sfx: dict[str, Path] | None = None) -> VideoClip:
     """intro_audio/outro_audio: nếu có, dùng audio này (giọng TTS) thay cho tiếng trong clip avatar."""
     if not images:
         raise ValueError("Cần ít nhất 1 ảnh sản phẩm")
@@ -202,10 +230,14 @@ def compose_video(script: Script, intro: VideoClip, body_audio: AudioClip, outro
     d_in, d_body, d_out = probe_duration(intro.path), probe_duration(body_audio.path), probe_duration(outro.path)
     ass_dir = out_path.parent / "parts"
     ass_dir.mkdir(exist_ok=True)
-    ass = build_dynamic_subtitles(script, [
-        (script.hook, d_in, intro_audio.words if intro_audio else None),
-        (script.body, d_body, body_audio.words),
-        (script.cta, d_out, outro_audio.words if outro_audio else None)], ass_dir / f"{out_path.stem}.ass", font)
+    parts = [(script.hook, d_in, intro_audio.words if intro_audio else None),
+             (script.body, d_body, body_audio.words),
+             (script.cta, d_out, outro_audio.words if outro_audio else None)]
+    ass = build_dynamic_subtitles(script, parts, ass_dir / f"{out_path.stem}.ass", font)
+    total = d_in + d_body + d_out
+    words = _timeline(parts)
+    hl = sorted(_highlight_indices(words, script.highlights))
+    ting_at = words[hl[0]].start if hl else None
 
     images = _flatten(images, ass_dir)
     total_frames = round(d_body * FPS)
@@ -239,8 +271,35 @@ def compose_video(script: Script, intro: VideoClip, body_audio: AudioClip, outro
     fontsdir = str(font.parent).replace(":", r"\:").replace("'", r"\'")
     fc.append(f"[vcat]ass='{ass_arg}':fontsdir='{fontsdir}'[vfinal]")
 
+    # Nhạc nền (tự nhỏ khi có giọng) và âm thanh nhấn nhá
+    sfx = sfx or {}
+    mix = ["[acat]"]
+    if music is not None:
+        mi = len(inputs) // 2 - inputs.count("-stream_loop")
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+        fc.append("[acat]asplit=2[voice][key]")
+        fc.append(f"[{mi}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total:.3f},volume=0.35[mus]")
+        fc.append("[mus][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[duck]")
+        mix = ["[voice]", "[duck]"]
+    cues = []
+    if "whoosh" in sfx:
+        cues += [("whoosh", d_in), ("whoosh", d_in + d_body)]
+    if "ting" in sfx and ting_at is not None:
+        cues.append(("ting", ting_at))
+    for n, (kind, at) in enumerate(cues):
+        si = len(inputs) // 2 - inputs.count("-stream_loop")
+        inputs += ["-i", str(sfx[kind])]
+        ms = max(0, round(at * 1000))
+        fc.append(f"[{si}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.6,adelay={ms}|{ms}[sfx{n}]")
+        mix.append(f"[sfx{n}]")
+    if len(mix) > 1:
+        fc.append("".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=first,atrim=0:{total:.3f}[afinal]")
+        audio_out = "[afinal]"
+    else:
+        audio_out = "[acat]"
+
     cmd = [FFMPEG, "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc),
-           "-map", "[vfinal]", "-map", "[acat]", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+           "-map", "[vfinal]", "-map", audio_out, "-c:v", "libx264", "-preset", "medium", "-crf", "20",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out_path)]
     subprocess.run(cmd, check=True)
     return VideoClip(path=out_path, duration_s=probe_duration(out_path))

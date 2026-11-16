@@ -145,3 +145,69 @@ def test_provider_word_times_used(tmp_path, font):
     words = [Word(text=w, start=i * 0.5, end=i * 0.5 + 0.4) for i, w in enumerate(DYN.hook.split())]
     out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.5, words), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
     assert _events(out)[1].split(",")[1] == "0:00:00.50"
+
+
+import random  # noqa: E402
+
+from affvid.compose import find_sfx, pick_music  # noqa: E402
+
+
+def _mean_db(path, start, dur):
+    r = subprocess.run([FFMPEG, "-v", "info", "-ss", str(start), "-t", str(dur), "-i", str(path), "-af", "volumedetect",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    m = _re.search(r"mean_volume: (-?[\d.]+|-inf) dB", r.stderr)
+    return -999.0 if m is None or m.group(1) == "-inf" else float(m.group(1))
+
+
+@pytest.fixture(scope="module")
+def gap_media(tmp_path_factory, media):
+    d = tmp_path_factory.mktemp("g")
+    _run("-f", "lavfi", "-i", "sine=d=4", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2", "-f", "lavfi", "-i", "sine=d=4",
+         "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1", d / "body_gap.mp3")
+    _run("-f", "lavfi", "-i", "sine=f=220:d=3", d / "short_music.mp3")
+    _run("-f", "lavfi", "-i", "sine=f=330:d=60", d / "long_music.mp3")
+    _run("-f", "lavfi", "-i", "sine=f=1200:d=0.3", d / "whoosh1.mp3")
+    _run("-f", "lavfi", "-i", "sine=f=2000:d=0.3", d / "ting.mp3")
+    return d
+
+
+def _compose_gap(media, gap_media, tmp_path, font, **kw):
+    return compose_video(SCRIPT, VideoClip(path=media / "intro.mp4", duration_s=6.0),
+                         AudioClip(path=gap_media / "body_gap.mp3", duration_s=10.0),
+                         VideoClip(path=media / "outro.mp4", duration_s=4.0), [media / "1.jpg"], tmp_path / "m.mp4", font, **kw)
+
+
+def test_music_fills_silent_gap(media, gap_media, tmp_path, font):
+    with_music = _compose_gap(media, gap_media, tmp_path, font, music=gap_media / "short_music.mp3")
+    assert _mean_db(with_music.path, 6 + 4.3, 1.4) > -50
+    no_music = _compose_gap(media, gap_media, tmp_path, font)
+    assert _mean_db(no_music.path, 6 + 4.3, 1.4) < -70
+
+
+def test_short_music_loops_long_music_cut(media, gap_media, tmp_path, font):
+    v = _compose_gap(media, gap_media, tmp_path, font, music=gap_media / "short_music.mp3")
+    assert abs(probe_duration(v.path) - 20.0) < 0.3 and _mean_db(v.path, 18.5, 1.0) > -50
+    v2 = _compose_gap(media, gap_media, tmp_path, font, music=gap_media / "long_music.mp3")
+    assert abs(probe_duration(v2.path) - 20.0) < 0.3
+
+
+def test_sfx_added_without_changing_duration(media, gap_media, tmp_path, font):
+    v = _compose_gap(media, gap_media, tmp_path, font, sfx={"whoosh": gap_media / "whoosh1.mp3", "ting": gap_media / "ting.mp3"})
+    assert abs(probe_duration(v.path) - 20.0) < 0.3
+
+
+def test_pick_music_none_when_dir_missing_or_empty(tmp_path):
+    assert pick_music(tmp_path / "nope", random.Random(1)) is None
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "README.txt").write_text("x")
+    assert pick_music(tmp_path / "m", random.Random(1)) is None
+    (tmp_path / "m" / "a.mp3").write_bytes(b"x")
+    assert pick_music(tmp_path / "m", random.Random(1)).name == "a.mp3"
+
+
+def test_find_sfx_by_prefix(tmp_path):
+    (tmp_path / "whoosh_soft.mp3").write_bytes(b"x")
+    (tmp_path / "Ting-1.wav").write_bytes(b"x")
+    (tmp_path / "other.mp3").write_bytes(b"x")
+    assert {k: p.name for k, p in find_sfx(tmp_path).items()} == {"whoosh": "whoosh_soft.mp3", "ting": "Ting-1.wav"}
+    assert find_sfx(tmp_path / "nope") == {}

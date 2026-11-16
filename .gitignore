@@ -7,3 +7,7 @@ __pycache__/
 .DS_Store
 kols/*_face.png
 kols/*_cand_*.png
+assets/music/*
+!assets/music/README.txt
+assets/sfx/*
+!assets/sfx/README.txt
