@@ -15,3 +15,15 @@ def demo_product() -> Product:
 @pytest.fixture
 def font() -> Path:
     return ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf"
+
+
+@pytest.fixture
+def linh():
+    from affvid.persona import load_persona
+    return load_persona("linh")
+
+
+@pytest.fixture
+def minh():
+    from affvid.persona import load_persona
+    return load_persona("minh")

@@ -16,6 +16,7 @@ from affvid.config import Settings, load_settings
 from affvid.costs import CostLedger
 from affvid.lipsync import get_lipsync
 from affvid.models import Product
+from affvid.persona import load_all
 from affvid.script_writer import HOOK_STYLES, ScriptError, write_script
 from affvid.tts import get_tts
 
@@ -50,7 +51,7 @@ def run_prototype(product_dir: Path, tts_names: list[str], lipsync_names: list[s
 
     rows: list[dict] = []
     try:
-        script = write_script(product, hook_style, _claude_client(settings), ledger, run_id)
+        script = write_script(product, hook_style, load_all()[0], _claude_client(settings), ledger, run_id)
     except Exception as e:  # noqa: BLE001 - vẫn ghi báo cáo để thấy lỗi và tiền đã tốn
         report = run_dir / "report.md"
         report.write_text(_report(product, None, [], settings, ledger, run_id, f"Lỗi viết kịch bản: {e}"),

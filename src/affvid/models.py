@@ -37,6 +37,7 @@ class Script(BaseModel):
     cta: str
     hook_style: str
     title_text: str
+    kol: str = ""
 
 
 class AudioClip(BaseModel):

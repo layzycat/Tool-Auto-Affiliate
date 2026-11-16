@@ -45,7 +45,7 @@ def setup(tmp_path, monkeypatch, demo_product):
     face = tmp_path / "face.png"
     Image.new("RGB", (64, 96), (128, 128, 128)).save(face)
     fails = set()
-    monkeypatch.setattr(proto, "write_script", lambda product, style, client, ledger, run_id: (
+    monkeypatch.setattr(proto, "write_script", lambda product, style, persona, client, ledger, run_id: (
         ledger.add(CostEntry(run_id=run_id, item="script", provider="anthropic", units=1, unit="tokens", usd=0.04)) or SCRIPT))
     monkeypatch.setattr(proto, "get_tts", lambda name, s: FakeTTS(name, 0.01))
     monkeypatch.setattr(proto, "get_lipsync", lambda name, s: FakeLipsync(name, 0.10, fail=name in fails))
