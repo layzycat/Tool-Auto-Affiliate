@@ -1,0 +1,78 @@
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from affvid import actions
+from affvid.config import Settings
+from affvid.store import Store
+
+UP = "https://graph-video.facebook.com/v21.0/PAGE1/videos"
+CM = "https://graph.facebook.com/v21.0/VID9/comments"
+
+
+@pytest.fixture
+def env(tmp_path):
+    store = Store(tmp_path / "a.db")
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"mp4")
+    vid = store.add_video(run_id="r1", kol="linh", product_name="Máy xay mini", affiliate_url="https://s.shopee.vn/abc",
+                          style="gia_soc", tts="fpt", lipsync="fal", path=video, cost_vnd=7000, holding=True)
+    return store, vid
+
+
+FB = Settings(_env_file=None, fb_page_id="PAGE1", fb_page_token="TOK")
+
+
+@respx.mock
+def test_approve_posts_to_facebook_with_link_comment(env):
+    store, vid = env
+    up = respx.post(UP).mock(return_value=httpx.Response(200, json={"id": "VID9"}))
+    cm = respx.post(CM).mock(return_value=httpx.Response(200, json={"id": "C1"}))
+    msg = actions.approve(store, FB, vid)
+    assert store.get(vid).status == "posted" and store.get(vid).fb_post_id == "VID9"
+    assert "Đã đăng" in msg
+    body = up.calls[0].request.content.decode("utf-8", "ignore")
+    assert "Nội dung do AI tạo" in body and "tiếp thị liên kết" in body
+    from urllib.parse import parse_qs
+    assert "https://s.shopee.vn/abc" in parse_qs(cm.calls[0].request.content.decode())["message"][0]
+
+
+@respx.mock
+def test_approve_twice_posts_once(env):
+    store, vid = env
+    up = respx.post(UP).mock(return_value=httpx.Response(200, json={"id": "VID9"}))
+    respx.post(CM).mock(return_value=httpx.Response(200, json={"id": "C1"}))
+    actions.approve(store, FB, vid)
+    assert "đã đăng rồi" in actions.approve(store, FB, vid)
+    assert up.call_count == 1
+
+
+@respx.mock
+def test_facebook_error_keeps_approved(env):
+    store, vid = env
+    respx.post(UP).mock(return_value=httpx.Response(401, json={"error": {"message": "token expired"}}))
+    msg = actions.approve(store, FB, vid)
+    row = store.get(vid)
+    assert row.status == "approved" and "facebook" in row.error and "lỗi" in msg.lower()
+
+
+def test_without_facebook_config_manual_post(env):
+    store, vid = env
+    msg = actions.approve(store, Settings(_env_file=None), vid)
+    assert store.get(vid).status == "approved" and "Đăng tay" in msg and "v.mp4" in msg
+
+
+def test_reject_and_redo(env):
+    store, vid = env
+    actions.reject(store, vid)
+    assert store.get(vid).status == "rejected"
+    actions.request_redo(store, vid)
+    assert store.get(vid).status == "redo"
+
+
+def test_unknown_id(env):
+    store, _ = env
+    assert "Không tìm thấy" in actions.approve(store, FB, 999)
+    assert "Không tìm thấy" in actions.reject(store, 999)
