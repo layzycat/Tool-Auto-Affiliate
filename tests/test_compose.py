@@ -93,3 +93,55 @@ def test_avatar_clip_without_audio_uses_tts_audio(media, tmp_path, font):
                       VideoClip(path=media / "outro.mp4", duration_s=4.0), [media / "1.jpg"], tmp_path / "o.mp4", font,
                       intro_audio=AudioClip(path=media / "hook.mp3", duration_s=6.0))
     assert abs(probe_duration(v.path) - 25.0) < 0.3
+
+
+import re as _re  # noqa: E402
+
+from affvid.compose import build_dynamic_subtitles  # noqa: E402
+from affvid.models import Word  # noqa: E402
+
+DYN = Script(hook="Máy xay siêu rẻ đây mọi người.", body="Chỉ một trăm chín mươi chín nghìn, sạc USB rất tiện.",
+             cta="Link ở bình luận nha.", hook_style="gia_soc", title_text="Máy xay 199k",
+             highlights=["một trăm chín mươi chín nghìn"])
+
+
+def _events(path):
+    return [l for l in path.read_text("utf-8").splitlines() if l.startswith("Dialogue:") and ",Sub," in l]
+
+
+def _plain(ev):
+    return _re.sub(r"\{[^}]*\}", "", ev.split(",", 9)[9]).replace(r"\N", " ")
+
+
+def test_dynamic_subs_one_event_per_word_contiguous(tmp_path, font):
+    out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.0, None), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
+    ev = _events(out)
+    n_words = sum(len(t.split()) for t in (DYN.hook, DYN.body, DYN.cta))
+    assert len(ev) == n_words
+    assert ev[0].split(",")[1] == "0:00:00.00" and ev[-1].split(",")[2] == "0:00:11.00"
+    assert all(a.split(",")[2] == b.split(",")[1] for a, b in zip(ev, ev[1:]))
+
+
+def test_current_word_highlighted(tmp_path, font):
+    out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.0, None), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
+    assert r"{\c&H0000F0FF&}xay" in _events(out)[1]
+
+
+def test_highlight_phrase_colored(tmp_path, font):
+    out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.0, None), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
+    for e in _events(out):
+        if "trăm" in _plain(e):
+            assert _re.search(r"\{\\c&H0000FF7F&[^}]*\}trăm", e)
+
+
+def test_groups_max_three_words_and_fit_width(tmp_path, font):
+    out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.0, None), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
+    for e in _events(out):
+        g = _plain(e).split()
+        assert len(g) <= 3 and (len(" ".join(g)) <= 22 or len(g) == 1)
+
+
+def test_provider_word_times_used(tmp_path, font):
+    words = [Word(text=w, start=i * 0.5, end=i * 0.5 + 0.4) for i, w in enumerate(DYN.hook.split())]
+    out = build_dynamic_subtitles(DYN, [(DYN.hook, 3.5, words), (DYN.body, 6.0, None), (DYN.cta, 2.0, None)], tmp_path / "d.ass", font)
+    assert _events(out)[1].split(",")[1] == "0:00:00.50"

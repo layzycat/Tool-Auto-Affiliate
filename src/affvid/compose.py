@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
 
 from PIL import Image
 
 from affvid.media import FFMPEG, probe_duration
-from affvid.models import AudioClip, Script, VideoClip
+from affvid.models import AudioClip, Script, VideoClip, Word
+from affvid.timing import PUNCT, estimate_word_times
 
 W, H, FPS = 1080, 1920, 30
 LINE = 22          # ký tự tối đa mỗi dòng
@@ -62,6 +64,23 @@ def _esc(s: str) -> str:
     return s.replace("{", "(").replace("}", ")").replace("\n", r"\N")
 
 
+def _ass_header() -> str:
+    return f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,{FONT_NAME},84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,5,2,2,60,60,560,1
+Style: Title,{FONT_NAME},92,&H0000F0FF,&H0000F0FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,8,60,60,380,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
 def build_subtitles(script: Script, durations: tuple[float, float, float], out: Path, font: Path) -> Path:
     events = []
     t0 = 0.0
@@ -75,20 +94,76 @@ def build_subtitles(script: Script, durations: tuple[float, float, float], out: 
             t = end
         t0 += dur
     events.insert(0, f"Dialogue: 1,{_ts(0)},{_ts(durations[0])},Title,,0,0,0,,{_esc(wrap_title(script.title_text))}")
-    out.write_text(f"""[Script Info]
-ScriptType: v4.00+
-PlayResX: {W}
-PlayResY: {H}
-WrapStyle: 2
+    out.write_text(_ass_header() + "\n".join(events) + "\n", encoding="utf-8")
+    return out
 
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,{FONT_NAME},68,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,5,2,2,60,60,560,1
-Style: Title,{FONT_NAME},92,&H0000F0FF,&H0000F0FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,8,60,60,380,1
 
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-""" + "\n".join(events) + "\n", encoding="utf-8")
+YELLOW, GREEN, WHITE = "&H0000F0FF&", "&H0000FF7F&", "&H00FFFFFF&"
+
+
+def _norm(w: str) -> str:
+    return unicodedata.normalize("NFC", w).strip(PUNCT + "\"'()").lower()
+
+
+def _highlight_indices(words: list[Word], phrases: list[str]) -> set[int]:
+    toks = [_norm(w.text) for w in words]
+    out: set[int] = set()
+    for ph in phrases:
+        p = [_norm(x) for x in unicodedata.normalize("NFC", ph).split()]
+        if not p:
+            continue
+        for i in range(len(toks) - len(p) + 1):
+            if toks[i:i + len(p)] == p:
+                out.update(range(i, i + len(p)))
+    return out
+
+
+def _groups(words: list[Word]) -> list[list[int]]:
+    groups: list[list[int]] = []
+    cur: list[int] = []
+    for i, w in enumerate(words):
+        text = " ".join(words[j].text for j in cur + [i])
+        if cur and (len(cur) == 3 or len(text) > LINE):
+            groups.append(cur)
+            cur = []
+        cur.append(i)
+        if w.text and w.text[-1] in PUNCT:
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def build_dynamic_subtitles(script: Script, parts: list[tuple[str, float, list[Word] | None]], out: Path,
+                            font: Path) -> Path:
+    """Phụ đề 1-3 từ mỗi lần, từ đang đọc màu vàng, từ khóa (script.highlights) màu xanh lá và to hơn."""
+    words: list[Word] = []
+    offset = 0.0
+    for text, dur, given in parts:
+        ws = given or estimate_word_times(text, dur)
+        words += [Word(text=w.text, start=offset + min(w.start, dur), end=offset + min(w.end, dur)) for w in ws]
+        offset += dur
+    total = offset
+    hl = _highlight_indices(words, script.highlights)
+    group_of = {i: g for g in _groups(words) for i in g}
+    events = [f"Dialogue: 1,{_ts(0)},{_ts(parts[0][1])},Title,,0,0,0,,{_esc(wrap_title(script.title_text))}"]
+    for i, w in enumerate(words):
+        start = 0.0 if i == 0 else w.start
+        end = words[i + 1].start if i + 1 < len(words) else total
+        if end <= start:
+            end = start + 0.01
+        pieces = []
+        for j in group_of[i]:
+            t = _esc(words[j].text)
+            if j in hl:
+                pieces.append(f"{{\\c{GREEN}\\fscx115\\fscy115}}{t}{{\\c{WHITE}\\fscx100\\fscy100}}")
+            elif j == i:
+                pieces.append(f"{{\\c{YELLOW}}}{t}{{\\c{WHITE}}}")
+            else:
+                pieces.append(t)
+        events.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Sub,,0,0,0,,{' '.join(pieces)}")
+    out.write_text(_ass_header() + "\n".join(events) + "\n", encoding="utf-8")
     return out
 
 
@@ -127,7 +202,10 @@ def compose_video(script: Script, intro: VideoClip, body_audio: AudioClip, outro
     d_in, d_body, d_out = probe_duration(intro.path), probe_duration(body_audio.path), probe_duration(outro.path)
     ass_dir = out_path.parent / "parts"
     ass_dir.mkdir(exist_ok=True)
-    ass = build_subtitles(script, (d_in, d_body, d_out), ass_dir / f"{out_path.stem}.ass", font)
+    ass = build_dynamic_subtitles(script, [
+        (script.hook, d_in, intro_audio.words if intro_audio else None),
+        (script.body, d_body, body_audio.words),
+        (script.cta, d_out, outro_audio.words if outro_audio else None)], ass_dir / f"{out_path.stem}.ass", font)
 
     images = _flatten(images, ass_dir)
     total_frames = round(d_body * FPS)
