@@ -21,8 +21,9 @@ class ElevenLabsTTS:
     def __init__(self, api_key: str, voice_id: str):
         self.api_key, self.voice_id = api_key, voice_id
 
-    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str) -> AudioClip:
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{self.voice_id}"
+    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str,
+                   voice: str | None = None) -> AudioClip:
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice or self.voice_id}"
         r = httpx.post(url, params={"output_format": "mp3_44100_128"}, timeout=120,
                        headers={"xi-api-key": self.api_key},
                        json={"text": text, "model_id": MODEL_ID, "language_code": "vi"})

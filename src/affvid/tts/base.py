@@ -15,4 +15,5 @@ class ProviderError(Exception):
 class TTSProvider(Protocol):
     name: str
 
-    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str) -> AudioClip: ...
+    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str,
+                   voice: str | None = None) -> AudioClip: ...

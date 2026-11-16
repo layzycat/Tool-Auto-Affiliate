@@ -23,8 +23,9 @@ class FptTTS:
     def __init__(self, api_key: str, poll_interval: float = 2.0, timeout_s: float = 60.0):
         self.api_key, self.poll_interval, self.timeout_s = api_key, poll_interval, timeout_s
 
-    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str) -> AudioClip:
-        headers = {"api-key": self.api_key, "api_key": self.api_key, "voice": VOICE, "speed": ""}
+    def synthesize(self, text: str, out_path: Path, ledger: CostLedger, run_id: str, item: str,
+                   voice: str | None = None) -> AudioClip:
+        headers = {"api-key": self.api_key, "api_key": self.api_key, "voice": voice or VOICE, "speed": ""}
         with httpx.Client(timeout=30) as http:
             r = http.post(URL, content=text.encode("utf-8"), headers=headers)
             if r.status_code >= 400 or r.json().get("error", 0) != 0:

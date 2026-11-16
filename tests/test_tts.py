@@ -60,3 +60,29 @@ def test_http_error_raises_provider_error(tmp_path):
 def test_missing_key_raises():
     with pytest.raises(ProviderError, match="FPT_API_KEY"):
         get_tts("fpt", Settings(_env_file=None))
+
+
+@respx.mock
+def test_fpt_uses_given_voice(tmp_path, mp3_bytes):
+    post = respx.post("https://api.fpt.ai/hmi/tts/v5").mock(return_value=httpx.Response(
+        200, json={"async": "https://file.fpt.ai/y.mp3", "error": 0}))
+    respx.get("https://file.fpt.ai/y.mp3").mock(return_value=httpx.Response(200, content=mp3_bytes))
+    get_tts("fpt", _settings(), poll_interval=0).synthesize(TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x", voice="leminh")
+    assert post.calls[0].request.headers["voice"] == "leminh"
+
+
+@respx.mock
+def test_elevenlabs_uses_given_voice_in_url(tmp_path, mp3_bytes):
+    route = respx.post("https://api.elevenlabs.io/v1/text-to-speech/VOICE_MINH").mock(
+        return_value=httpx.Response(200, content=mp3_bytes))
+    get_tts("elevenlabs", _settings()).synthesize(TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x", voice="VOICE_MINH")
+    assert route.called
+
+
+@respx.mock
+def test_elevenlabs_empty_voice_falls_back_to_default(tmp_path, mp3_bytes):
+    s = _settings()
+    route = respx.post(f"https://api.elevenlabs.io/v1/text-to-speech/{s.elevenlabs_voice_id}").mock(
+        return_value=httpx.Response(200, content=mp3_bytes))
+    get_tts("elevenlabs", s).synthesize(TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x", voice="")
+    assert route.called
