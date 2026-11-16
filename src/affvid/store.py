@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-Status = Literal["pending", "approved", "rejected", "posted", "redo"]
+Status = Literal["pending", "approved", "rejected", "posted", "redo", "posting"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos (
@@ -49,10 +49,16 @@ class Store:
         with self._conn() as c:
             c.executescript(SCHEMA)
 
-    def _conn(self) -> sqlite3.Connection:
-        c = sqlite3.connect(self.path)
-        c.row_factory = sqlite3.Row
-        return c
+    def _conn(self):
+        from contextlib import closing, contextmanager
+
+        @contextmanager
+        def cm():
+            with closing(sqlite3.connect(self.path, timeout=30)) as c:
+                c.row_factory = sqlite3.Row
+                with c:
+                    yield c
+        return cm()
 
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._conn() as c:
@@ -92,6 +98,21 @@ class Store:
         posted_at = datetime.now().isoformat(timespec="seconds") if status == "posted" else None
         self._x("UPDATE videos SET status=?, fb_post_id=COALESCE(?, fb_post_id), error=?, "
                 "posted_at=COALESCE(?, posted_at) WHERE id=?", (status, fb_post_id, error, posted_at, video_id))
+
+    def claim_for_posting(self, video_id: int) -> bool:
+        """Đánh dấu nguyên tử 'đang đăng'; False nếu video đang/đã được đăng."""
+        with self._conn() as c:
+            cur = c.execute("UPDATE videos SET status='posting' WHERE id=? AND status IN "
+                            "('pending','approved','rejected','redo')", (video_id,))
+            return cur.rowcount == 1
+
+    def sibling_posted_on(self, video_id: int, day: str) -> bool:
+        """Đã có biến thể khác cùng sản phẩm + KOL được đăng trong ngày?"""
+        row = self.get(video_id)
+        if row is None:
+            return False
+        return bool(self._q("SELECT 1 FROM videos WHERE id<>? AND kol=? AND product_name=? AND status='posted' "
+                            "AND substr(posted_at,1,10)=?", (video_id, row.kol, row.product_name, day)))
 
     def posted_on(self, day: str) -> int:
         return int(self._q("SELECT COUNT(*) n FROM videos WHERE substr(posted_at,1,10)=?", (day,))[0]["n"])

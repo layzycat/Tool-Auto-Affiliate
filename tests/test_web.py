@@ -42,11 +42,10 @@ def test_reject_and_redo_via_web(env):
 
 def test_access_checks_on_domain(env):
     store, _, _ = env
-    app = create_app(store, S)
+    app = create_app(store, S)            # chưa cấu hình CF_ACCESS_AUD → qua tên miền luôn bị chặn
     c = TestClient(app, base_url="http://app.example.vn")
     assert c.get("/").status_code == 403
-    assert c.get("/", headers={"Cf-Access-Authenticated-User-Email": "other@x.vn"}).status_code == 403
-    assert c.get("/", headers={"Cf-Access-Authenticated-User-Email": "Me@Example.vn"}).status_code == 200
+    assert c.get("/", headers={"Cf-Access-Authenticated-User-Email": "me@example.vn"}).status_code == 403
     assert TestClient(app, base_url="http://evil.com").get("/").status_code == 403
     assert TestClient(app, base_url="http://127.0.0.1:8787").get("/").status_code == 200
 
@@ -65,3 +64,45 @@ def test_stats_form_and_page(env):
     assert r.status_code == 200
     page = c.get("/stats").text
     assert "1.900" in page and "45.000 đ" in page and "Linh" in page
+
+
+def test_cross_site_post_blocked(env):
+    store, vid, c = env
+    r = c.post(f"/videos/{vid}/reject", headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403 and store.get(vid).status == "pending"
+    r = c.post(f"/videos/{vid}/reject", headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403
+    assert c.post(f"/videos/{vid}/reject", headers={"Origin": "http://localhost"}).status_code in (200, 303)
+
+
+def test_tunnel_traffic_never_treated_as_local(env):
+    store, _, _ = env
+    c = TestClient(create_app(store, S), base_url="http://localhost")
+    assert c.get("/", headers={"Cf-Ray": "abc"}).status_code == 403
+    assert c.get("/", headers={"Cf-Connecting-IP": "1.2.3.4"}).status_code == 403
+
+
+def _jwt_setup():
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    class FakeJwks:
+        def get_signing_key_from_jwt(self, token):
+            return type("K", (), {"key": key.public_key()})()
+    def make(email, aud="AUD1"):
+        return jwt.encode({"email": email, "aud": aud, "iss": "https://team.cloudflareaccess.com"}, key, algorithm="RS256")
+    return FakeJwks(), make
+
+
+def test_jwt_required_when_configured(env):
+    store, _, _ = env
+    jwks, make = _jwt_setup()
+    s = Settings(_env_file=None, web_domain="app.example.vn", web_allowed_email="me@example.vn",
+                 cf_access_team_domain="team.cloudflareaccess.com", cf_access_aud="AUD1")
+    c = TestClient(create_app(store, s, jwks_client=jwks), base_url="http://app.example.vn")
+    hdr = {"Cf-Access-Authenticated-User-Email": "me@example.vn"}
+    assert c.get("/", headers=hdr).status_code == 403                                   # thiếu token
+    assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("me@example.vn")}).status_code == 200
+    assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("x@y.vn")}).status_code == 403
+    assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("me@example.vn", aud="OTHER")}).status_code == 403

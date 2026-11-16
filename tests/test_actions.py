@@ -88,3 +88,61 @@ def test_comment_failure_marks_posted_to_avoid_duplicate(env):
     assert row.status == "posted" and row.fb_post_id == "VID9" and "bình luận" in msg
     actions.approve(store, FB, vid)
     assert up.call_count == 1
+
+
+def test_concurrent_approves_post_once(env, monkeypatch):
+    import threading
+    import time
+    store, vid = env
+    calls = []
+
+    def slow_post(*a, **k):
+        calls.append(1)
+        time.sleep(0.3)
+        return "VID9"
+    monkeypatch.setattr(actions.facebook, "post_video", slow_post)
+    msgs = []
+    ts = [threading.Thread(target=lambda: msgs.append(actions.approve(store, FB, vid))) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(calls) == 1 and store.get(vid).status == "posted"
+    assert any("đang đăng" in m or "đã đăng rồi" in m for m in msgs)
+
+
+def test_second_variant_same_day_not_auto_posted(env, monkeypatch, tmp_path):
+    store, vid = env
+    other = store.add_video(run_id="r1", kol="linh", product_name="Máy xay mini", affiliate_url="https://s.shopee.vn/abc",
+                            style="so_sanh", tts="fpt", lipsync="fal", path=store.get(vid).path, cost_vnd=7000, holding=True)
+    monkeypatch.setattr(actions.facebook, "post_video", lambda *a, **k: "VIDX")
+    actions.approve(store, FB, vid)
+    msg = actions.approve(store, FB, other)
+    assert store.get(other).status == "approved" and "ngày mai" in msg
+
+
+def test_redo_message_is_honest(env):
+    store, vid = env
+    msg = actions.request_redo(store, vid)
+    assert "chưa tự làm lại" in msg
+
+
+def test_caption_uses_kol_audience(env):
+    store, vid = env
+    row = store.get(vid).model_copy(update={"kol": "minh"})
+    assert "anh em" in actions.caption_for(row) and "Minh" in actions.caption_for(row)
+
+
+@respx.mock
+def test_facebook_unexpected_success_body_is_provider_error(env):
+    store, vid = env
+    respx.post(UP).mock(return_value=httpx.Response(200, json={"unexpected": True}))
+    msg = actions.approve(store, FB, vid)
+    assert store.get(vid).status == "approved" and "lỗi" in msg.lower()
+
+
+def test_unexpected_error_during_post_releases_claim(env, monkeypatch):
+    store, vid = env
+    def boom(*a, **k):
+        raise FileNotFoundError("mất file video")
+    monkeypatch.setattr(actions.facebook, "post_video", boom)
+    msg = actions.approve(store, FB, vid)
+    assert store.get(vid).status == "approved" and "mất file" in msg

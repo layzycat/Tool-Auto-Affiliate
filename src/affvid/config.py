@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     web_allowed_email: str | None = None
     cloudflare_api_token: str | None = None
     cloudflare_account_id: str | None = None
+    # Cloudflare Access: tên team (vd "ten.cloudflareaccess.com") và Application Audience (AUD) tag để kiểm tra chữ ký
+    cf_access_team_domain: str | None = None
+    cf_access_aud: str | None = None
     usd_to_vnd: float = 26000
     monthly_budget_vnd: int = 1_000_000
     output_dir: Path = Path("output")

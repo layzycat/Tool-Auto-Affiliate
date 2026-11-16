@@ -111,3 +111,12 @@ def test_fpt_has_no_word_times(tmp_path, mp3_bytes):
     respx.get("https://file.fpt.ai/z.mp3").mock(return_value=httpx.Response(200, content=mp3_bytes))
     clip = get_tts("fpt", _settings(), poll_interval=0).synthesize(TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x")
     assert clip.words is None
+
+
+@respx.mock
+def test_elevenlabs_cost_recorded_even_if_body_unexpected(tmp_path):
+    respx.post(url__regex=r".*/with-timestamps").mock(return_value=httpx.Response(200, json={"weird": 1}))
+    led = CostLedger(tmp_path / "c.jsonl")
+    with pytest.raises(ProviderError):
+        get_tts("elevenlabs", _settings()).synthesize(TEXT, tmp_path / "o.mp3", led, "r1", "x")
+    assert len(led.entries()) == 1

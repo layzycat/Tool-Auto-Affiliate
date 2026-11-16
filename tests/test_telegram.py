@@ -94,3 +94,44 @@ def test_get_updates(env):
     _, _, tg = env
     respx.get(f"{API}/getUpdates").mock(return_value=httpx.Response(200, json={"ok": True, "result": [{"update_id": 7}]}))
     assert tg.get_updates(0) == [{"update_id": 7}]
+
+
+@respx.mock
+def test_missing_file_does_not_block_other_videos(env, tmp_path):
+    store, vid, tg = env
+    store.get(vid).path.unlink()
+    ok_file = tmp_path / "ok.mp4"
+    ok_file.write_bytes(b"x")
+    other = store.add_video(run_id="r1", kol="linh", product_name="B", affiliate_url="u", style="gia_soc", tts="fpt",
+                            lipsync="fal", path=ok_file, cost_vnd=1, holding=False)
+    respx.post(f"{API}/sendVideo").mock(return_value=httpx.Response(200, json={"ok": True}))
+    respx.post(f"{API}/sendMessage").mock(return_value=httpx.Response(200, json={"ok": True}))
+    notify_new_videos(tg, store)
+    assert [v.id for v in store.unnotified()] == [vid]       # video lỗi chưa đánh dấu, video tốt đã gửi
+    assert other not in [v.id for v in store.unnotified()]
+
+
+@respx.mock
+def test_failed_send_not_marked_notified(env):
+    store, vid, tg = env
+    respx.post(f"{API}/sendVideo").mock(return_value=httpx.Response(413, json={"ok": False}))
+    notify_new_videos(tg, store)
+    assert [v.id for v in store.unnotified()] == [vid]
+
+
+def test_bot_step_survives_handler_error(env, monkeypatch):
+    from affvid import bot
+    store, _, tg = env
+    monkeypatch.setattr(tg, "get_updates", lambda offset: [{"update_id": 5, "message": {"chat": {"id": 42}, "text": "/cho"}}])
+    monkeypatch.setattr(bot, "handle_update", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(bot, "notify_new_videos", lambda *a: None)
+    assert bot.step(tg, store, S, 0) == 6
+
+
+def test_get_updates_not_ok_raises(env):
+    import respx as _r
+    _, _, tg = env
+    with _r.mock:
+        _r.get(f"{API}/getUpdates").mock(return_value=httpx.Response(409, json={"ok": False, "description": "Conflict"}))
+        with pytest.raises(RuntimeError, match="Conflict"):
+            tg.get_updates(0)

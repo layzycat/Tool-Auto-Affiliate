@@ -22,10 +22,17 @@ class Telegram:
         self.chat_id = str(chat_id)
         self.http = http or httpx.Client(timeout=60)
 
-    def send_text(self, text: str) -> None:
-        self.http.post(f"{self.base}/sendMessage", json={"chat_id": self.chat_id, "text": text})
+    @staticmethod
+    def _ok(r: httpx.Response) -> bool:
+        try:
+            return r.status_code < 400 and bool(r.json().get("ok"))
+        except ValueError:
+            return False
 
-    def send_video(self, row: VideoRow) -> None:
+    def send_text(self, text: str) -> bool:
+        return self._ok(self.http.post(f"{self.base}/sendMessage", json={"chat_id": self.chat_id, "text": text}))
+
+    def send_video(self, row: VideoRow) -> bool:
         caption = (f"🎬 Video #{row.id}: {row.product_name}\n"
                    f"KOL: {actions.KOL_NAMES.get(row.kol, row.kol)} · Mở đầu: {STYLE_NAMES.get(row.style, row.style)}\n"
                    f"Chi phí: {_vnd(row.cost_vnd)} · Ảnh cầm SP: {'có' if row.holding else 'không'}")
@@ -34,14 +41,17 @@ class Telegram:
             {"text": "❌ Bỏ", "callback_data": f"reject:{row.id}"},
             {"text": "🔄 Làm lại câu mở đầu", "callback_data": f"redo:{row.id}"}]]}
         with row.path.open("rb") as f:
-            self.http.post(f"{self.base}/sendVideo",
+            return self._ok(self.http.post(f"{self.base}/sendVideo",
                            data={"chat_id": self.chat_id, "caption": caption, "reply_markup": json.dumps(markup)},
-                           files={"video": (row.path.name, f, "video/mp4")}, timeout=300)
+                           files={"video": (row.path.name, f, "video/mp4")}, timeout=300))
 
     def get_updates(self, offset: int, timeout: int = 30) -> list[dict]:
         r = self.http.get(f"{self.base}/getUpdates", params={"offset": offset, "timeout": timeout},
                           timeout=timeout + 10)
-        return r.json().get("result", [])
+        data = r.json() if r.content else {}
+        if not data.get("ok"):
+            raise RuntimeError(f"Telegram getUpdates lỗi: {data.get('description') or r.status_code}")
+        return data.get("result", [])
 
     def answer_callback(self, callback_id: str, text: str) -> None:
         self.http.post(f"{self.base}/answerCallbackQuery", json={"callback_query_id": callback_id, "text": text[:190]})
@@ -90,5 +100,12 @@ def handle_update(update: dict, tg: Telegram, store: Store, settings: Settings) 
 
 def notify_new_videos(tg: Telegram, store: Store) -> None:
     for row in store.unnotified():
-        tg.send_video(row)
-        store.mark_notified(row.id)
+        try:
+            sent = tg.send_video(row)
+        except FileNotFoundError:
+            tg.send_text(f"Không tìm thấy file video #{row.id}: {row.path}")
+            continue
+        except Exception:  # noqa: BLE001 - một video lỗi không chặn các video khác
+            continue
+        if sent:
+            store.mark_notified(row.id)

@@ -227,3 +227,42 @@ def test_cli_stops_when_monthly_budget_reached(setup, monkeypatch, capsys):
     monkeypatch.setattr(proto, "load_settings", lambda: settings)
     assert proto.main([str(product_dir), "--kol", "linh"]) == 3
     assert "trần" in capsys.readouterr().err and state["tts_calls"] == []
+
+
+def test_stops_mid_run_when_cap_reached(setup, tmp_path):
+    from datetime import datetime as _dt
+
+    from affvid.store import Store
+    settings, product_dir, _, state = setup
+    store = Store(tmp_path / "cap.db")
+    store.add_cost("old", "x", settings.monthly_budget_vnd - 500, at=_dt.now().isoformat())
+    report = _run(settings, product_dir, kols=["linh"], store=store)   # kịch bản tốn ~1.040 đ → vượt trần
+    assert state["tts_calls"] == [] and "trần" in report.read_text("utf-8")
+    assert store.month_cost_vnd(_dt.now().strftime("%Y-%m")) >= settings.monthly_budget_vnd
+
+
+def test_costs_reach_store_even_if_run_crashes(setup, tmp_path, monkeypatch):
+    from datetime import datetime as _dt
+
+    from affvid.store import Store
+    settings, product_dir, _, _ = setup
+    store = Store(tmp_path / "c.db")
+    def crash(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(proto, "make_holding_image", crash)
+    with pytest.raises(KeyboardInterrupt):
+        _run(settings, product_dir, kols=["linh"], store=store)
+    assert store.month_cost_vnd(_dt.now().strftime("%Y-%m")) > 0   # tiền kịch bản đã ghi
+
+
+def test_lipsync_fails_on_holding_image_retries_with_face(setup, monkeypatch):
+    settings, product_dir, _, state = setup
+    orig = FakeLipsync.animate
+
+    def picky(self, face, audio, out_path, ledger, run_id, item):
+        if "hold" in Path(face).name:
+            raise ProviderError("fal: không nhận ảnh")
+        return orig(self, face, audio, out_path, ledger, run_id, item)
+    monkeypatch.setattr(FakeLipsync, "animate", picky)
+    report = _run(settings, product_dir, kols=["linh"])
+    assert len(list(report.parent.glob("*.mp4"))) == 1 and "| không |" in report.read_text("utf-8")

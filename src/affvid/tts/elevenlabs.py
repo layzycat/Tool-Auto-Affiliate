@@ -32,11 +32,14 @@ class ElevenLabsTTS:
         if r.status_code >= 400:
             raise ProviderError(f"elevenlabs: HTTP {r.status_code} {r.text[:200]}")
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        data = r.json()
-        out_path.write_bytes(base64.b64decode(data["audio_base64"]))
+        ledger.add(CostEntry(run_id=run_id, item=item, provider=self.name, units=len(text), unit="chars",
+                             usd=len(text) / 1000 * USD_PER_1K_CHARS))  # ghi ngay khi dịch vụ đã tính tiền
+        try:
+            data = r.json()
+            out_path.write_bytes(base64.b64decode(data["audio_base64"]))
+        except (KeyError, ValueError, TypeError) as e:
+            raise ProviderError(f"elevenlabs: phản hồi không như mong đợi {r.text[:200]}") from e
         al = data.get("alignment") or {}
         words = words_from_char_alignment(al.get("characters", []), al.get("character_start_times_seconds", []),
                                           al.get("character_end_times_seconds", [])) or None
-        ledger.add(CostEntry(run_id=run_id, item=item, provider=self.name, units=len(text), unit="chars",
-                             usd=len(text) / 1000 * USD_PER_1K_CHARS))
         return AudioClip(path=out_path, duration_s=probe_duration(out_path), words=words)

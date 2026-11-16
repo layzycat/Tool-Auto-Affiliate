@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+from PIL import Image
 
 from affvid.config import Settings
 from affvid.costs import CostLedger
@@ -56,8 +57,11 @@ def make_holding_image(persona: Persona, product: Product, settings: Settings, c
             url = http.get(job["response_url"]).json()["images"][0]["url"]
         cache_dir.mkdir(parents=True, exist_ok=True)
         download("fal", url, dst)
+        with Image.open(dst) as im:  # chỉ cache khi đúng là ảnh
+            im.verify()
         return dst
-    except (ProviderError, httpx.HTTPError, KeyError, ValueError, FileNotFoundError):
+    except Exception:  # noqa: BLE001 - bước không bắt buộc: lỗi gì cũng quay về ảnh mặt thường
+        dst.unlink(missing_ok=True)
         return None
     finally:
         if completed:

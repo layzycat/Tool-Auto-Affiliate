@@ -18,7 +18,10 @@ def post_video(page_id: str, token: str, video: Path, description: str, first_co
                            files={"source": (Path(video).name, f, "video/mp4")}, timeout=600)
         if r.status_code >= 400:
             raise ProviderError(f"facebook: đăng video lỗi HTTP {r.status_code} {r.text[:200]}")
-        video_id = r.json()["id"]
+        try:
+            video_id = str(r.json()["id"])
+        except (KeyError, ValueError, TypeError) as e:
+            raise ProviderError(f"facebook: phản hồi không như mong đợi {r.text[:200]}") from e
         c = httpx.post(f"https://graph.facebook.com/{API}/{video_id}/comments",
                        data={"message": first_comment, "access_token": token}, timeout=60)
         if c.status_code >= 400:

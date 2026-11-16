@@ -55,20 +55,52 @@ def _page(title: str, body: str, msg: str | None = None) -> HTMLResponse:
 <main>{m}{body}</main></body></html>""")
 
 
-def create_app(store: Store, settings: Settings) -> FastAPI:
+def _allowed_origins(settings: Settings) -> set[str]:
+    out = {"http://localhost", "http://127.0.0.1", "http://localhost:8787", "http://127.0.0.1:8787"}
+    if settings.web_domain:
+        out.add(f"https://{settings.web_domain}")
+    return out
+
+
+def _jwt_ok(token: str, settings: Settings, jwks_client) -> str | None:
+    """Trả email trong token Cloudflare Access nếu chữ ký và audience hợp lệ."""
+    import jwt
+    try:
+        key = jwks_client.get_signing_key_from_jwt(token).key
+        claims = jwt.decode(token, key, algorithms=["RS256"], audience=settings.cf_access_aud,
+                            issuer=f"https://{settings.cf_access_team_domain}")
+        return (claims.get("email") or "").strip().lower()
+    except Exception:  # noqa: BLE001 - token sai/hết hạn/không đọc được → từ chối
+        return None
+
+
+def create_app(store: Store, settings: Settings, jwks_client=None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    if jwks_client is None and settings.cf_access_team_domain:
+        import jwt
+        jwks_client = jwt.PyJWKClient(f"https://{settings.cf_access_team_domain}/cdn-cgi/access/certs")
+    origins = _allowed_origins(settings)
 
     @app.middleware("http")
     async def access_guard(request: Request, call_next):
         host = (request.headers.get("host") or "").rsplit(":", 1)[0] if not (request.headers.get("host") or "").startswith("[") \
             else (request.headers.get("host") or "").split("]")[0] + "]"
-        if host in LOCAL_HOSTS:
+        deny = PlainTextResponse("Không có quyền truy cập", status_code=403)
+        # Chặn trang web lạ bấm hộ nút (CSRF): mọi POST phải đến từ chính trang này.
+        if request.method == "POST":
+            origin = request.headers.get("origin")
+            if (origin and origin not in origins) or request.headers.get("sec-fetch-site") == "cross-site":
+                return deny
+        via_tunnel = "cf-ray" in request.headers or "cf-connecting-ip" in request.headers
+        if host in LOCAL_HOSTS and not via_tunnel:
             return await call_next(request)
-        email = (request.headers.get("cf-access-authenticated-user-email") or "").strip().lower()
         allowed = (settings.web_allowed_email or "").strip().lower()
-        if settings.web_domain and host == settings.web_domain and allowed and email == allowed:
-            return await call_next(request)
-        return PlainTextResponse("Không có quyền truy cập", status_code=403)
+        if not (settings.web_domain and host == settings.web_domain and allowed):
+            return deny
+        if not (settings.cf_access_aud and jwks_client is not None):
+            return deny  # chưa cấu hình Cloudflare Access thì không mở ra tên miền
+        email = _jwt_ok(request.headers.get("cf-access-jwt-assertion") or "", settings, jwks_client)
+        return await call_next(request) if email == allowed else deny
 
     @app.get("/", response_class=HTMLResponse)
     def queue(msg: str | None = None):
