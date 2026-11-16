@@ -1,6 +1,7 @@
 """Kiểu dữ liệu dùng chung."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -29,6 +30,10 @@ class Product(BaseModel):
         if not images:
             raise ValueError(f"Sản phẩm không có ảnh trong {img_dir}")
         return cls(**data, images=images)
+
+    @property
+    def slug(self) -> str:
+        return hashlib.sha1((self.name + self.affiliate_url).encode("utf-8")).hexdigest()[:10]
 
 
 class Script(BaseModel):
