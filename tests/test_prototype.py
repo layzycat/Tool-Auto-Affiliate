@@ -80,7 +80,7 @@ def setup(tmp_path, monkeypatch, demo_product):
         state["picked"].append([p.id for p in personas])
         return next(p for p in personas if p.id == "minh")
     monkeypatch.setattr(proto, "pick_kol", fake_pick)
-    settings = Settings(_env_file=None, output_dir=tmp_path / "out", usd_to_vnd=26000)
+    settings = Settings(_env_file=None, output_dir=tmp_path / "out", usd_to_vnd=26000, db_path=tmp_path / "db.sqlite")
     product_dir = Path(demo_product.images[0]).parents[1]
     return settings, product_dir, kol_dir, state
 
@@ -204,3 +204,15 @@ def test_cli_missing_face_prints_message_no_traceback(setup, monkeypatch, capsys
     assert proto.main([str(product_dir), "--kol", "linh"]) == 2
     out = capsys.readouterr()
     assert "Chưa có ảnh gương mặt của Linh" in out.out + out.err
+
+
+def test_run_registers_videos_and_costs_in_store(setup, tmp_path):
+    from affvid.store import Store
+    settings, product_dir, _, _ = setup
+    store = Store(tmp_path / "s.db")
+    _run(settings, product_dir, kols=["linh"], styles=None, store=store)
+    vids = store.list("pending")
+    assert len(vids) == 3 and {v.style for v in vids} == {"gia_soc", "van_de_giai_phap", "so_sanh"}
+    assert all(v.path.exists() and v.cost_vnd == 7540 and v.affiliate_url for v in vids)
+    from datetime import date
+    assert store.month_cost_vnd(date.today().strftime("%Y-%m")) > 0

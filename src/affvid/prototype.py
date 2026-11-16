@@ -20,6 +20,7 @@ from affvid.models import Product
 from affvid import persona as persona_mod
 from affvid.kol_picker import pick_kol
 from affvid.persona import load_all, load_persona
+from affvid.store import Store
 from affvid.holding import make_holding_image
 from affvid.script_writer import HOOK_STYLES, ScriptError, write_script_set
 from affvid.tts import get_tts
@@ -43,7 +44,7 @@ def _vnd(n: int) -> str:
 
 def run_prototype(product_dir: Path, tts_names: list[str], lipsync_names: list[str], settings: Settings,
                   kols: list[str] | None = None, styles: list[str] | None = None, holding: bool = True,
-                  music_dir: Path = MUSIC_DIR, sfx_dir: Path = SFX_DIR) -> Path:
+                  music_dir: Path = MUSIC_DIR, sfx_dir: Path = SFX_DIR, store: Store | None = None) -> Path:
     """kols=None: tự chọn 1 KOL; styles=None: cả 3 kiểu mở đầu. Phần dùng chung chỉ tạo một lần."""
     product = Product.from_dir(Path(product_dir))
     candidates = [load_persona(k, persona_mod.KOL_DIR) for k in kols] if kols else load_all(persona_mod.KOL_DIR)
@@ -128,6 +129,16 @@ def run_prototype(product_dir: Path, tts_names: list[str], lipsync_names: list[s
                     row["cost"] = sh + row["extra"]
                     rows.append(row)
 
+    if store is not None:
+        for r in rows:
+            if r["video"]:
+                k, t_name, l_name = r["combo"].split("__")
+                store.add_video(run_id=run_id, kol=k, product_name=product.name, affiliate_url=product.affiliate_url,
+                                style=r["style"], tts=t_name, lipsync=l_name, path=(run_dir / r["video"]).resolve(),
+                                cost_vnd=r["cost"], holding=r["holding"])
+        now = datetime.now().isoformat(timespec="seconds")
+        for e in ledger.entries():
+            store.add_cost(run_id, e.item, round(e.usd * rate), at=now)
     report = run_dir / "report.md"
     report.write_text(_report(product, scripts, rows, shared, settings, ledger, run_id, errors), encoding="utf-8")
     return report
@@ -176,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         report = run_prototype(a.product_dir, a.tts, a.lipsync, load_settings(), kols=a.kol, styles=a.styles,
-                               holding=not a.no_holding)
+                               holding=not a.no_holding, store=Store(load_settings().db_path))
     except (FileNotFoundError, ValueError) as e:  # thiếu ảnh mặt, KOL không tồn tại, sản phẩm thiếu ảnh...
         print(f"Lỗi: {e}", file=sys.stderr)
         return 2

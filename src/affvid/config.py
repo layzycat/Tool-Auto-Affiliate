@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     usd_to_vnd: float = 26000
     monthly_budget_vnd: int = 1_000_000
     output_dir: Path = Path("output")
+    db_path: Path = Path("data/affvid.db")
+    # Facebook Page (đăng tự động khi bấm Đăng)
+    fb_page_id: str | None = None
+    fb_page_token: str | None = None
 
 
 def load_settings() -> Settings:
