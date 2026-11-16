@@ -1,0 +1,17 @@
+# Hồ sơ KOL nam — theo bản thiết kế mục 7.3
+id = "minh"
+name = "Minh"
+age = 25
+gender = "nam"
+personality = "Mê đồ công nghệ, nói gọn, thẳng, hay so sánh"
+self_ref = "Minh"
+audience_ref = "anh em"
+catchphrase = "Minh so giá giúp anh em rồi đây"
+voice_desc = "Nam miền Bắc, trầm"
+categories = ["đồ điện tử", "phụ kiện điện thoại", "đồ nam", "dụng cụ", "phụ kiện xe"]
+look = "chàng trai Việt Nam 25 tuổi, tóc ngắn gọn gàng, áo thun đơn giản, phong cách công nghệ"
+face = "minh_face.png"
+
+[voices]
+fpt = "leminh"
+elevenlabs = ""

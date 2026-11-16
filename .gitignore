@@ -5,3 +5,5 @@ __pycache__/
 .superpowers/
 .pytest_cache/
 .DS_Store
+kols/*_face.png
+kols/*_cand_*.png
