@@ -185,9 +185,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-holding", action="store_true", help="không ghép ảnh KOL cầm sản phẩm")
     ap.add_argument("--kol", nargs="+", default=None, help="id KOL (linh minh). Bỏ trống = tự chọn theo sản phẩm")
     a = ap.parse_args(argv)
+    settings = load_settings()
+    store = Store(settings.db_path)
+    month = datetime.now().strftime("%Y-%m")
+    if store.month_cost_vnd(month) >= settings.monthly_budget_vnd:
+        print(f"Đã chạm trần chi phí tháng {month} ({settings.monthly_budget_vnd:,} đ). Không tạo video mới.",
+              file=sys.stderr)
+        return 3
     try:
-        report = run_prototype(a.product_dir, a.tts, a.lipsync, load_settings(), kols=a.kol, styles=a.styles,
-                               holding=not a.no_holding, store=Store(load_settings().db_path))
+        report = run_prototype(a.product_dir, a.tts, a.lipsync, settings, kols=a.kol, styles=a.styles,
+                               holding=not a.no_holding, store=store)
     except (FileNotFoundError, ValueError) as e:  # thiếu ảnh mặt, KOL không tồn tại, sản phẩm thiếu ảnh...
         print(f"Lỗi: {e}", file=sys.stderr)
         return 2

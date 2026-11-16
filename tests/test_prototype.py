@@ -216,3 +216,14 @@ def test_run_registers_videos_and_costs_in_store(setup, tmp_path):
     assert all(v.path.exists() and v.cost_vnd == 7540 and v.affiliate_url for v in vids)
     from datetime import date
     assert store.month_cost_vnd(date.today().strftime("%Y-%m")) > 0
+
+
+def test_cli_stops_when_monthly_budget_reached(setup, monkeypatch, capsys):
+    from datetime import datetime as _dt
+
+    from affvid.store import Store
+    settings, product_dir, _, state = setup
+    Store(settings.db_path).add_cost("old", "x", settings.monthly_budget_vnd, at=_dt.now().isoformat())
+    monkeypatch.setattr(proto, "load_settings", lambda: settings)
+    assert proto.main([str(product_dir), "--kol", "linh"]) == 3
+    assert "trần" in capsys.readouterr().err and state["tts_calls"] == []

@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS videos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, kol TEXT, product_name TEXT, affiliate_url TEXT,
   style TEXT, tts TEXT, lipsync TEXT, path TEXT, cost_vnd INTEGER, holding INTEGER,
   status TEXT NOT NULL DEFAULT 'pending', created_at TEXT, fb_post_id TEXT, error TEXT,
-  notified INTEGER NOT NULL DEFAULT 0);
+  notified INTEGER NOT NULL DEFAULT 0, posted_at TEXT);
 CREATE TABLE IF NOT EXISTS costs (run_id TEXT, item TEXT, vnd INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS stats (video_id INTEGER, platform TEXT, date TEXT, views INTEGER, clicks INTEGER,
   orders INTEGER, commission_vnd INTEGER);
@@ -64,7 +64,7 @@ class Store:
 
     @staticmethod
     def _row(r: sqlite3.Row) -> VideoRow:
-        d = {k: r[k] for k in r.keys() if k != "notified"}
+        d = {k: r[k] for k in r.keys() if k not in ("notified", "posted_at")}
         d["holding"] = bool(d["holding"])
         return VideoRow(**d)
 
@@ -89,8 +89,12 @@ class Store:
 
     def set_status(self, video_id: int, status: Status, *, fb_post_id: str | None = None,
                    error: str | None = None) -> None:
-        self._x("UPDATE videos SET status=?, fb_post_id=COALESCE(?, fb_post_id), error=? WHERE id=?",
-                (status, fb_post_id, error, video_id))
+        posted_at = datetime.now().isoformat(timespec="seconds") if status == "posted" else None
+        self._x("UPDATE videos SET status=?, fb_post_id=COALESCE(?, fb_post_id), error=?, "
+                "posted_at=COALESCE(?, posted_at) WHERE id=?", (status, fb_post_id, error, posted_at, video_id))
+
+    def posted_on(self, day: str) -> int:
+        return int(self._q("SELECT COUNT(*) n FROM videos WHERE substr(posted_at,1,10)=?", (day,))[0]["n"])
 
     def unnotified(self) -> list[VideoRow]:
         return [self._row(r) for r in self._q("SELECT * FROM videos WHERE notified=0 AND status='pending' ORDER BY id")]
