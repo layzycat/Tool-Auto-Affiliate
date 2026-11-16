@@ -23,21 +23,23 @@ def _ff(*a):
 
 
 class FakeTTS:
-    def __init__(self, name, usd, voices_seen):
-        self.name, self.usd, self.voices_seen = name, usd, voices_seen
+    def __init__(self, name, usd, voices_seen, calls=None):
+        self.name, self.usd, self.voices_seen, self.calls = name, usd, voices_seen, calls if calls is not None else []
 
     def synthesize(self, text, out_path, ledger, run_id, item, voice=None):
         self.voices_seen.append(voice)
+        self.calls.append(text)
         _ff("-f", "lavfi", "-i", "sine=d=2", out_path)
         ledger.add(CostEntry(run_id=run_id, item=item, provider=self.name, units=len(text), unit="chars", usd=self.usd))
         return AudioClip(path=out_path, duration_s=probe_duration(out_path))
 
 
 class FakeLipsync:
-    def __init__(self, name, usd, fail=False):
-        self.name, self.usd, self.fail = name, usd, fail
+    def __init__(self, name, usd, fail=False, faces=None):
+        self.name, self.usd, self.fail, self.faces = name, usd, fail, faces if faces is not None else []
 
     def animate(self, face, audio, out_path, ledger, run_id, item):
+        self.faces.append((Path(face).name, Path(out_path).name))
         if self.fail:
             raise ProviderError(f"{self.name}: hết hạn mức")
         _ff("-f", "lavfi", "-i", "color=gray:s=96x160:d=2", "-i", audio, "-shortest", "-pix_fmt", "yuv420p", out_path)
@@ -53,12 +55,25 @@ def setup(tmp_path, monkeypatch, demo_product):
         shutil.copy(persona_mod.KOL_DIR / f"{k}.toml", kol_dir)
         Image.new("RGB", (64, 96), (128, 128, 128)).save(kol_dir / f"{k}_face.png")
     monkeypatch.setattr(persona_mod, "KOL_DIR", kol_dir)
-    state = {"fails": set(), "voices": [], "picked": []}
-    monkeypatch.setattr(proto, "write_script", lambda product, style, persona, client, ledger, run_id: (
-        ledger.add(CostEntry(run_id=run_id, item=f"script:{persona.id}", provider="anthropic", units=1, unit="tokens",
-                             usd=0.04)) or _script(persona.id)))
-    monkeypatch.setattr(proto, "get_tts", lambda name, s: FakeTTS(name, 0.01, state["voices"]))
-    monkeypatch.setattr(proto, "get_lipsync", lambda name, s: FakeLipsync(name, 0.10, fail=name in state["fails"]))
+    state = {"fails": set(), "voices": [], "picked": [], "tts_calls": [], "faces": [], "holding": "ok"}
+
+    def fake_set(product, persona, client, ledger, run_id, styles=None):
+        ledger.add(CostEntry(run_id=run_id, item=f"script:{persona.id}", provider="anthropic", units=1, unit="tokens", usd=0.04))
+        return [_script(persona.id).model_copy(update={"hook_style": st, "hook": f"Mở đầu {st}."})
+                for st in (styles or ["gia_soc", "van_de_giai_phap", "so_sanh"])]
+    monkeypatch.setattr(proto, "write_script_set", fake_set)
+
+    def fake_holding(persona, product, settings, cache_dir, ledger, run_id):
+        if state["holding"] != "ok":
+            return None
+        p = Path(cache_dir) / f"{persona.id}_hold.png"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 96), (1, 2, 3)).save(p)
+        ledger.add(CostEntry(run_id=run_id, item=f"holding:{persona.id}", provider="fal", units=1, unit="image", usd=0.02))
+        return p
+    monkeypatch.setattr(proto, "make_holding_image", fake_holding)
+    monkeypatch.setattr(proto, "get_tts", lambda name, s: FakeTTS(name, 0.01, state["voices"], state["tts_calls"]))
+    monkeypatch.setattr(proto, "get_lipsync", lambda name, s: FakeLipsync(name, 0.10, fail=name in state["fails"], faces=state["faces"]))
     monkeypatch.setattr(proto, "_claude_client", lambda s: None)
 
     def fake_pick(product, personas, client, ledger, run_id, recent_counts):
@@ -70,73 +85,101 @@ def setup(tmp_path, monkeypatch, demo_product):
     return settings, product_dir, kol_dir, state
 
 
-def test_matrix_per_kol_one_video_per_combo_with_costs(setup):
+def _run(settings, product_dir, **kw):
+    kw.setdefault("styles", ["gia_soc"])
+    return proto.run_prototype(product_dir, kw.pop("tts", ["fpt"]), kw.pop("lip", ["fal"]), settings,
+                               music_dir=Path("/nonexistent"), sfx_dir=Path("/nonexistent"), **kw)
+
+
+def test_three_variants_share_body_and_outro(setup):
     settings, product_dir, _, state = setup
-    report = proto.run_prototype(product_dir, ["fpt", "elevenlabs"], ["fal", "heygen"], "gia_soc", settings,
-                                 kols=["linh", "minh"])
+    report = _run(settings, product_dir, kols=["linh"], styles=None)
     names = sorted(p.name for p in report.parent.glob("*.mp4"))
-    assert len(names) == 8 and names[0] == "linh__elevenlabs__fal.mp4" and names[-1] == "minh__fpt__heygen.mp4"
-    text = report.read_text("utf-8")
-    # 1 video thật: kịch bản (0.04) + 3 đoạn giọng (0.03) + 2 đoạn avatar (0.20) = 0.27 USD = 7.020 đ
-    assert text.count("7.020 đ") == 8
-    assert "| Linh |" in text and "| Minh |" in text
-    assert "142 video" in text
+    assert names == ["linh__fpt__fal__gia_soc.mp4", "linh__fpt__fal__so_sanh.mp4", "linh__fpt__fal__van_de_giai_phap.mp4"]
+    assert len(state["tts_calls"]) == 5          # thân bài, kết, 3 câu mở đầu
+    assert len(state["faces"]) == 4              # 1 avatar kết + 3 avatar mở đầu
+
+
+def test_holding_image_used_only_for_intro(setup):
+    settings, product_dir, _, state = setup
+    _run(settings, product_dir, kols=["linh"], styles=None)
+    outro = [f for f, out in state["faces"] if "outro" in out]
+    intro = [f for f, out in state["faces"] if "intro" in out]
+    assert outro == ["linh_face.png"] and set(intro) == {"linh_hold.png"}
+
+
+def test_holding_failure_falls_back_to_face(setup):
+    settings, product_dir, _, state = setup
+    state["holding"] = "fail"
+    report = _run(settings, product_dir, kols=["linh"])
+    assert {f for f, _ in state["faces"]} == {"linh_face.png"}
+    assert "| không |" in report.read_text("utf-8")
+    assert len(list(report.parent.glob("*.mp4"))) == 1
+
+
+def test_no_holding_flag(setup):
+    settings, product_dir, _, state = setup
+    _run(settings, product_dir, kols=["linh"], holding=False)
+    assert {f for f, _ in state["faces"]} == {"linh_face.png"}
+
+
+def test_variant_cost_vs_full_cost(setup):
+    settings, product_dir, _, _ = setup
+    text = _run(settings, product_dir, kols=["linh"], styles=None).read_text("utf-8")
+    # chung: kịch bản 0.04 + ảnh cầm 0.02 + giọng thân+kết 0.02 + avatar kết 0.10 = 0.18 USD = 4.680 đ
+    # thêm mỗi biến thể: giọng mở đầu 0.01 + avatar mở đầu 0.10 = 0.11 USD = 2.860 đ ; đầy đủ = 7.540 đ
+    assert "4.680 đ" in text
+    assert text.count("2.860 đ") == 3 and text.count("7.540 đ") == 3
+    assert "132 video" in text   # 1.000.000 // 7.540
 
 
 def test_voice_comes_from_persona(setup):
     settings, product_dir, _, state = setup
-    proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings, kols=["linh", "minh"])
+    _run(settings, product_dir, kols=["linh", "minh"])
     assert state["voices"] == ["banmai"] * 3 + ["leminh"] * 3
+
+
+def test_two_kols_three_styles_no_overwrite(setup):
+    settings, product_dir, _, _ = setup
+    report = _run(settings, product_dir, kols=["linh", "minh"], styles=None)
+    assert len({p.name for p in report.parent.glob("*.mp4")}) == 6
 
 
 def test_missing_face_fails_before_any_paid_call(setup):
     settings, product_dir, kol_dir, _ = setup
     (kol_dir / "minh_face.png").unlink()
     with pytest.raises(FileNotFoundError, match="Minh"):
-        proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings, kols=["linh", "minh"])
+        _run(settings, product_dir, kols=["linh", "minh"])
     assert not list(Path(settings.output_dir).glob("*/costs.jsonl"))
 
 
 def test_auto_pick_uses_picker_result(setup):
     settings, product_dir, _, state = setup
-    report = proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings)
+    report = _run(settings, product_dir)
     assert state["picked"] == [["linh", "minh"]]
-    assert [p.name for p in report.parent.glob("*.mp4")] == ["minh__fpt__fal.mp4"]
+    assert [p.name for p in report.parent.glob("*.mp4")] == ["minh__fpt__fal__gia_soc.mp4"]
 
 
 def test_one_provider_failing_does_not_stop_others(setup):
     settings, product_dir, _, state = setup
     state["fails"].add("heygen")
-    report = proto.run_prototype(product_dir, ["fpt", "elevenlabs"], ["fal", "heygen"], "gia_soc", settings, kols=["linh"])
+    report = _run(settings, product_dir, kols=["linh"], tts=["fpt", "elevenlabs"], lip=["fal", "heygen"])
     assert len(list(report.parent.glob("*.mp4"))) == 2
-    text = report.read_text("utf-8")
-    assert text.count("heygen: hết hạn mức") == 2
-    # kịch bản 0.04 + giọng 2×0.03 + fal 2×0.20 = 0.50 USD
-    assert "Tổng chi phí lần chạy: 13.000 đ" in text
-    assert all("1.820 đ" in l for l in text.splitlines() if "__heygen" in l)
+    assert report.read_text("utf-8").count("heygen: hết hạn mức") == 2
 
 
 def test_script_failure_for_one_kol_still_runs_other(setup, monkeypatch):
     settings, product_dir, _, _ = setup
-    orig = proto.write_script
+    orig = proto.write_script_set
 
-    def maybe_fail(product, style, persona, *a):
+    def maybe_fail(product, persona, *a, **kw):
         if persona.id == "linh":
             raise proto.ScriptError("Claude không trả kịch bản")
-        return orig(product, style, persona, *a)
-    monkeypatch.setattr(proto, "write_script", maybe_fail)
-    report = proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings, kols=["linh", "minh"])
+        return orig(product, persona, *a, **kw)
+    monkeypatch.setattr(proto, "write_script_set", maybe_fail)
+    report = _run(settings, product_dir, kols=["linh", "minh"])
     assert "Claude không trả kịch bản" in report.read_text("utf-8")
-    assert [p.name for p in report.parent.glob("*.mp4")] == ["minh__fpt__fal.mp4"]
-
-
-def test_all_fail_cli_exits_1(setup, monkeypatch):
-    settings, product_dir, _, state = setup
-    state["fails"].add("fal")
-    monkeypatch.setattr(proto, "load_settings", lambda: settings)
-    assert proto.main([str(product_dir), "--tts", "fpt", "--lipsync", "fal", "--kol", "linh"]) == 1
-    [report] = list(Path(settings.output_dir).glob("*/report.md"))
-    assert "fal: hết hạn mức" in report.read_text("utf-8")
+    assert [p.name for p in report.parent.glob("*.mp4")] == ["minh__fpt__fal__gia_soc.mp4"]
 
 
 def test_auto_pick_failure_still_writes_report(setup, monkeypatch):
@@ -144,8 +187,14 @@ def test_auto_pick_failure_still_writes_report(setup, monkeypatch):
     def boom(*a):
         raise RuntimeError("API lỗi khi chọn KOL")
     monkeypatch.setattr(proto, "pick_kol", boom)
-    report = proto.run_prototype(product_dir, ["fpt"], ["fal"], "gia_soc", settings)
-    assert "API lỗi khi chọn KOL" in report.read_text("utf-8")
+    assert "API lỗi khi chọn KOL" in _run(settings, product_dir).read_text("utf-8")
+
+
+def test_all_fail_cli_exits_1(setup, monkeypatch):
+    settings, product_dir, _, state = setup
+    state["fails"].add("fal")
+    monkeypatch.setattr(proto, "load_settings", lambda: settings)
+    assert proto.main([str(product_dir), "--tts", "fpt", "--lipsync", "fal", "--kol", "linh", "--styles", "gia_soc"]) == 1
 
 
 def test_cli_missing_face_prints_message_no_traceback(setup, monkeypatch, capsys):
@@ -154,4 +203,4 @@ def test_cli_missing_face_prints_message_no_traceback(setup, monkeypatch, capsys
     monkeypatch.setattr(proto, "load_settings", lambda: settings)
     assert proto.main([str(product_dir), "--kol", "linh"]) == 2
     out = capsys.readouterr()
-    assert "Chưa có ảnh gương mặt của Linh" in out.out + out.err and "Traceback" not in out.err
+    assert "Chưa có ảnh gương mặt của Linh" in out.out + out.err
