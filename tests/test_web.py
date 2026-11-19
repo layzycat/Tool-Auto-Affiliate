@@ -106,3 +106,11 @@ def test_jwt_required_when_configured(env):
     assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("me@example.vn")}).status_code == 200
     assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("x@y.vn")}).status_code == 403
     assert c.get("/", headers={**hdr, "Cf-Access-Jwt-Assertion": make("me@example.vn", aud="OTHER")}).status_code == 403
+
+
+def test_web_has_focus_ring_and_no_emoji_buttons(env):
+    _, vid, c = env
+    html = c.get("/").text
+    assert ":focus-visible" in html and "button:active" in html
+    assert "✅" not in html and "❌" not in html and "🔄" not in html
+    assert ">Đăng<" in html and ">Bỏ<" in html

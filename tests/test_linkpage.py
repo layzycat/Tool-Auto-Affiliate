@@ -22,3 +22,8 @@ def test_only_posted_newest_first_escaped(tmp_path):
 def test_empty_page(tmp_path):
     html = build_linkpage(Store(tmp_path / "a.db"), tmp_path / "s").read_text("utf-8")
     assert "Chưa có sản phẩm" in html
+
+
+def test_linkpage_accessible_button_colour_and_focus(tmp_path):
+    html = build_linkpage(Store(tmp_path / "a.db"), tmp_path / "s").read_text("utf-8")
+    assert "--accent:#c2410c" in html and ":focus-visible" in html and "meta name=\"description\"" in html

@@ -26,6 +26,9 @@ header b{flex:1}a{color:var(--accent);text-decoration:none}main{max-width:720px;
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}
 video{width:100%;max-height:70vh;border-radius:8px;background:#000}.meta{color:var(--muted);font-size:14px;margin:8px 0}
 .row{display:flex;gap:8px;flex-wrap:wrap}button{flex:1;min-height:48px;border:0;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer}
+button:active{transform:translateY(1px)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+html,body{overflow-x:clip}
 .ok{background:var(--ok);color:#fff}.bad{background:var(--bad);color:#fff}.redo{background:var(--line);color:var(--ink)}
 .msg{background:#fff3bf;color:#3d3200;padding:10px 14px;border-radius:10px;margin-bottom:16px}.err{color:var(--bad);font-size:14px}
 table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:right}
@@ -114,9 +117,9 @@ def create_app(store: Store, settings: Settings, jwks_client=None) -> FastAPI:
             cards.append(f"""<div class="card"><video controls preload="metadata" src="/media/{r.id}"></video>
 <div class="meta">#{r.id} · <b>{_e(r.product_name)}</b><br>{_e(actions.KOL_NAMES.get(r.kol, r.kol))} ·
 {_e(STYLE_NAMES.get(r.style, r.style))} · {_vnd(r.cost_vnd)} · Ảnh cầm: {'có' if r.holding else 'không'} · {state}</div>{err}
-<div class="row"><form method="post" action="/videos/{r.id}/approve" style="flex:1;display:flex"><button class="ok">✅ Đăng</button></form>
-<form method="post" action="/videos/{r.id}/reject" style="flex:1;display:flex"><button class="bad">❌ Bỏ</button></form>
-<form method="post" action="/videos/{r.id}/redo" style="flex:1;display:flex"><button class="redo">🔄 Làm lại mở đầu</button></form></div></div>""")
+<div class="row"><form method="post" action="/videos/{r.id}/approve" style="flex:1;display:flex"><button class="ok">Đăng</button></form>
+<form method="post" action="/videos/{r.id}/reject" style="flex:1;display:flex"><button class="bad">Bỏ</button></form>
+<form method="post" action="/videos/{r.id}/redo" style="flex:1;display:flex"><button class="redo">Làm lại mở đầu</button></form></div></div>""")
         return _page("Chờ duyệt", "".join(cards), msg)
 
     @app.post("/videos/{video_id}/{action}")
