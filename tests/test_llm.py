@@ -67,3 +67,20 @@ def test_provider_selection_and_missing_key():
     assert isinstance(_claude_client(Settings(_env_file=None, llm_provider="gemini", gemini_api_key="k")), GeminiClient)
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         _claude_client(Settings(_env_file=None, llm_provider="gemini"))
+
+
+def test_real_client_is_kept_alive(monkeypatch):
+    import gc
+    from affvid import llm as llm_mod
+    created = []
+
+    class FakeGenaiClient:
+        def __init__(self, api_key):
+            self.models = SimpleNamespace(generate_content=lambda **kw: _resp(parsed=GOOD))
+            created.append(self)
+    monkeypatch.setattr(llm_mod.genai, "Client", FakeGenaiClient)
+    c = GeminiClient("k", "gemini-3.8-flash")
+    gc.collect()
+    assert c._client is created[0]
+    out = c.beta.messages.parse(messages=[{"role": "user", "content": "x"}], output_format=ScriptDraft)
+    assert out.parsed_output == GOOD

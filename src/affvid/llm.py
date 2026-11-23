@@ -58,6 +58,9 @@ class _Messages:
 
 class GeminiClient:
     def __init__(self, api_key: str, model: str, generate: Callable[..., Any] | None = None):
+        # Giữ tham chiếu tới genai.Client: nếu chỉ giữ hàm bound thì client bị hủy và kết nối HTTP bị đóng.
+        self._client = None
         if generate is None:
-            generate = genai.Client(api_key=api_key).models.generate_content
+            self._client = genai.Client(api_key=api_key)
+            generate = self._client.models.generate_content
         self.beta = SimpleNamespace(messages=_Messages(generate, model))
