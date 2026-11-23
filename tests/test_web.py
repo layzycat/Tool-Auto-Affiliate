@@ -114,3 +114,23 @@ def test_web_has_focus_ring_and_no_emoji_buttons(env):
     assert ":focus-visible" in html and "button:active" in html
     assert "✅" not in html and "❌" not in html and "🔄" not in html
     assert ">Đăng<" in html and ">Bỏ<" in html
+
+
+def test_web_filters_copykit_poster_and_kols(env):
+    store, vid, c = env
+    r = c.get("/")
+    assert f"id=\"cap-{vid}\"" in r.text and f"id=\"cmt-{vid}\"" in r.text
+    assert f"download=\"video-{vid}-linh.mp4\"" in r.text
+    assert 'data-theme-set="system"' in r.text and 'data-theme-set="light"' in r.text and 'data-theme-set="dark"' in r.text
+    poster = c.get(f"/poster/{vid}.svg")
+    assert poster.status_code == 200 and "image/svg+xml" in poster.headers["content-type"]
+    assert f"#{vid}" in poster.text
+    kols = c.get("/kols")
+    assert kols.status_code == 200 and "Linh" in kols.text and "Minh" in kols.text
+    assert "Linh soi kỹ rồi mới dám chỉ nha" in kols.text
+    store.set_status(vid, "rejected")
+    assert f"/media/{vid}" not in c.get("/?status=queue").text
+    assert f"/media/{vid}" in c.get("/?status=rejected").text
+    assert f"/media/{vid}" in c.get("/?status=all&kol=linh").text
+    assert f"/media/{vid}" not in c.get("/?status=all&kol=minh").text
+
