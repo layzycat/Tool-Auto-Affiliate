@@ -12,7 +12,7 @@ from affvid.persona import Persona, load_all
 
 MODEL = "claude-opus-5-5"
 # USD / 1M token (input, output). Model dự phòng tính theo giá Opus 5.5.
-PRICES = {"claude-opus-5-5": (4.0, 20.0)}
+PRICES = {"claude-opus-5-5": (4.0, 20.0), "gemini-3.8-flash": (0.75, 3.75)}
 
 HOOK_STYLES = {
     "gia_soc": "Mở đầu bằng mức giá gây bất ngờ so với công dụng.",

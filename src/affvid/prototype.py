@@ -34,6 +34,11 @@ IDEAL_VND = (8_000, 11_000)  # mức lý tưởng cho 3-5 video/ngày
 
 
 def _claude_client(settings: Settings):
+    if settings.llm_provider == "gemini":
+        from affvid.llm import GeminiClient
+        if not settings.gemini_api_key:
+            raise ValueError("Thiếu GEMINI_API_KEY trong .env (LLM_PROVIDER=gemini)")
+        return GeminiClient(settings.gemini_api_key, settings.gemini_model)
     import anthropic
     return anthropic.Anthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else anthropic.Anthropic()
 

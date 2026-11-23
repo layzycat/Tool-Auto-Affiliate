@@ -10,7 +10,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore",
                                       env_ignore_empty=True)
 
+    # Nhà cung cấp cho việc viết kịch bản và chọn KOL: "claude" hoặc "gemini"
+    llm_provider: str = "claude"
     anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-3.8-flash"
     fpt_api_key: str | None = None
     elevenlabs_api_key: str | None = None
     # Giọng mặc định là giọng mẫu; nên chọn một giọng tiếng Việt trong Voice Library.
