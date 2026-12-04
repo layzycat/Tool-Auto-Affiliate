@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     # Facebook Page (đăng tự động khi bấm Đăng)
     fb_page_id: str | None = None
     fb_page_token: str | None = None
+    # Shopee Affiliate Open API (GraphQL): App ID + Secret lấy trong portal affiliate,
+    # mục "Mở API". Chưa có quyền thì để trống — client báo lỗi rõ ràng thay vì gọi API.
+    shopee_app_id: str | None = None
+    shopee_secret: str | None = None
+    shopee_endpoint: str = "https://open-api.affiliate.shopee.vn/graphql"
 
 
 def load_settings() -> Settings:

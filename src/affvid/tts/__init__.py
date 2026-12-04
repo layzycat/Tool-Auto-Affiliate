@@ -18,4 +18,7 @@ def get_tts(name: str, settings: Settings, **kwargs) -> TTSProvider:
             raise ProviderError("elevenlabs: thiếu ELEVENLABS_VOICE_ID")
         from affvid.tts.elevenlabs import ElevenLabsTTS
         return ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id, **kwargs)
+    if name == "korva":
+        from affvid.tts.korva import KorvaTTS
+        return KorvaTTS(**kwargs)
     raise ValueError(f"Không có dịch vụ giọng đọc '{name}'")

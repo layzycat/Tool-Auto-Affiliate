@@ -120,3 +120,63 @@ def test_elevenlabs_cost_recorded_even_if_body_unexpected(tmp_path):
     with pytest.raises(ProviderError):
         get_tts("elevenlabs", _settings()).synthesize(TEXT, tmp_path / "o.mp3", led, "r1", "x")
     assert len(led.entries()) == 1
+
+
+# --- KorvaTTS (mock: không tải model 419 MB thật) ---
+
+def _fake_korvatts(monkeypatch):
+    import math
+    import struct
+    import sys
+    import types
+    import wave
+
+    calls = {}
+
+    class FakeTTS:
+        def synthesize(self, text, voice, lang, total_steps=32, speed=1.05):
+            calls["voice"] = voice
+            calls["lang"] = lang
+            return b"fake-wav", 1.0
+
+        def save_audio(self, wav, path):
+            with wave.open(path, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(22050)
+                frames = b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 22050)))
+                                  for i in range(22050))
+                w.writeframes(frames)
+
+    mod = types.ModuleType("korvatts")
+    mod.TTS = FakeTTS
+    monkeypatch.setitem(sys.modules, "korvatts", mod)
+    return calls
+
+
+def test_korva_writes_mp3_and_logs_zero_cost(tmp_path, monkeypatch):
+    calls = _fake_korvatts(monkeypatch)
+    led = CostLedger(tmp_path / "c.jsonl")
+    # Korva không cần API key.
+    clip = get_tts("korva", Settings(_env_file=None)).synthesize(
+        TEXT, tmp_path / "o.mp3", led, "r1", "hook")
+    assert clip.path.exists() and clip.duration_s == pytest.approx(1.0, abs=0.1)
+    assert clip.words is None
+    [e] = led.entries()
+    assert (e.provider, e.units, e.unit, e.usd) == ("korva", len(TEXT), "chars", 0)
+    assert calls["voice"] == "khanh_vy" and calls["lang"] == "vi"
+
+
+def test_korva_uses_given_voice(tmp_path, monkeypatch):
+    calls = _fake_korvatts(monkeypatch)
+    get_tts("korva", Settings(_env_file=None)).synthesize(
+        TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x", voice="hoang_nam")
+    assert calls["voice"] == "hoang_nam"
+
+
+def test_korva_missing_package_raises_provider_error(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.delitem(sys.modules, "korvatts", raising=False)
+    with pytest.raises(ProviderError, match="korva"):
+        get_tts("korva", Settings(_env_file=None)).synthesize(
+            TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x")
