@@ -92,3 +92,24 @@ def test_non_image_body_not_cached(tmp_path, kol, demo_product):
     cache = tmp_path / "c"
     assert make_holding_image(kol, demo_product, Settings(_env_file=None, fal_api_key="fk"), cache, CostLedger(tmp_path / "l"), "r1", poll_interval=0) is None
     assert not list(cache.glob("*.png"))
+
+
+def test_free_only_skips_holding_without_calling_fal(tmp_path):
+    import inspect
+
+    from affvid import holding
+    from affvid.config import Settings
+    s = Settings(_env_file=None, free_only=True, fal_api_key="fk")
+    params = list(inspect.signature(holding.make_holding_image).parameters)
+    assert params[:3] == ["persona", "product", "settings"]
+    # persona/product không được dùng tới khi FREE_ONLY: trả None ngay, không gọi mạng.
+    out = holding.make_holding_image(_FakeP(), _FakeProd(), s, tmp_path, None, "r1")
+    assert out is None
+
+
+class _FakeP:
+    id = "linh"
+
+
+class _FakeProd:
+    slug = "sp"

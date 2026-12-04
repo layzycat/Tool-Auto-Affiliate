@@ -63,3 +63,53 @@ def test_rerun_uses_new_seeds_and_does_not_overwrite(tmp_path, png_bytes, linh):
     seed2 = json.loads(respx.routes[0].calls[0].request.content)["seed"]
     assert seed1 != seed2
     assert f1[0] != f2[0] and f1[0].exists() and f2[0].exists()
+
+
+
+def _fake_mflux(calls, make=True, code=0):
+    from pathlib import Path
+
+    def run(cmd, env):
+        calls.append((cmd, env))
+        out = Path(cmd[cmd.index("--output") + 1])
+        seeds = cmd[cmd.index("--seed") + 1:cmd.index("--width")]
+        if make:
+            for sd in seeds:
+                Image.new("RGB", (9, 16)).save(out.with_name(f"{out.stem}_seed_{sd}.png"))
+        return code, "boom"
+    return run
+
+
+@pytest.mark.parametrize("kw", [{"free_only": True, "fal_api_key": "fk"}, {"face_provider": "local"}])
+def test_local_faces_run_mflux_once_for_n_images_at_zero_cost(tmp_path, linh, kw):
+    from pathlib import Path
+    calls = []
+    led = CostLedger(tmp_path / "c.jsonl")
+    (tmp_path / "hf" / "hub").mkdir(parents=True)
+    s = Settings(_env_file=None, mflux_hf_home=tmp_path / "hf", mflux_model_path=tmp_path / "none", **kw)
+    files = generate_face_candidates(linh, 3, s, tmp_path / "out", led, "r1",
+                                     runner=_fake_mflux(calls))
+    assert len(calls) == 1 and len(files) == 3
+    cmd, env = calls[0]
+    assert Path(cmd[0]).name == "mflux-generate-z-image-turbo"
+    assert cmd[cmd.index("--width") + 1] == "576" and cmd[cmd.index("--height") + 1] == "1024"
+    assert len(set(cmd[cmd.index("--seed") + 1:cmd.index("--width")])) == 3
+    assert "Fictional person" in cmd[cmd.index("--prompt") + 1]
+    assert "--low-ram" in cmd and cmd[cmd.index("-q") + 1] == "8"
+    assert env["HF_HOME"] == str(tmp_path / "hf") and env["HF_HUB_OFFLINE"] == "1"
+    assert [(e.provider, e.usd) for e in led.entries()] == [("mflux", 0)] * 3
+
+
+def test_local_faces_failure_raises(tmp_path, linh):
+    with pytest.raises(ProviderError, match="mflux"):
+        generate_face_candidates(linh, 2, Settings(_env_file=None, free_only=True), tmp_path, CostLedger(tmp_path / "c"),
+                                 "r1", runner=_fake_mflux([], make=False, code=1))
+
+
+def test_local_faces_use_saved_quantized_model_when_present(tmp_path, linh):
+    calls = []
+    (tmp_path / "q8").mkdir()
+    s = Settings(_env_file=None, free_only=True, mflux_model_path=tmp_path / "q8")
+    generate_face_candidates(linh, 1, s, tmp_path / "o", CostLedger(tmp_path / "c"), "r1", runner=_fake_mflux(calls))
+    cmd = calls[0][0]
+    assert cmd[cmd.index("--model") + 1] == str(tmp_path / "q8") and "-q" not in cmd

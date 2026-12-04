@@ -12,6 +12,16 @@ class Settings(BaseSettings):
 
     # Nhà cung cấp cho việc viết kịch bản và chọn KOL: "claude" hoặc "gemini"
     llm_provider: str = "claude"
+    # FREE_ONLY=true: chặn mọi dịch vụ trả phí (Claude, FPT, ElevenLabs, fal, HeyGen).
+    # Chỉ còn Gemini (khóa gói miễn phí), giọng Korva và avatar ảnh tĩnh "still".
+    free_only: bool = False
+    # Tạo ảnh mặt KOL: "fal" (trả phí) hoặc "local" (Z-Image Turbo qua mflux, chạy trên máy, 0 đ).
+    # FREE_ONLY=true luôn dùng "local".
+    face_provider: str = "fal"
+    mflux_tool: str = "mflux-generate-z-image-turbo"
+    mflux_hf_home: Path = Path("models/hf")
+    # Bản đã lượng tử hóa 8-bit (tạo bằng mflux-save). Có thì nạp nhanh, không thì lượng tử hóa mỗi lần (rất chậm, tốn RAM).
+    mflux_model_path: Path = Path("models/z-image-turbo-q8")
     anthropic_api_key: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.8-flash"

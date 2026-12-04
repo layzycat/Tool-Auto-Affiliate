@@ -1,11 +1,14 @@
-"""Tạo ảnh gương mặt ứng viên (nhân vật hư cấu) cho KOL qua fal.ai.
+"""Tạo ảnh gương mặt ứng viên (nhân vật hư cấu) cho KOL: qua fal.ai, hoặc trên máy bằng Z-Image Turbo (mflux).
 
 Ví dụ:  uv run python -m affvid.faces linh --n 4
 """
 from __future__ import annotations
 
 import argparse
+import os
 import random
+import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +35,10 @@ def _prompt(p: Persona) -> str:
 
 
 def generate_face_candidates(persona: Persona, n: int, settings: Settings, out_dir: Path, ledger: CostLedger,
-                             run_id: str, poll_interval: float = 3.0, timeout_s: float = 300.0) -> list[Path]:
+                             run_id: str, poll_interval: float = 3.0, timeout_s: float = 300.0,
+                             runner=None) -> list[Path]:
+    if settings.free_only or settings.face_provider == "local":
+        return _faces_local(persona, n, settings, Path(out_dir), ledger, run_id, runner or _run)
     if not settings.fal_api_key:
         raise ProviderError("fal: thiếu FAL_API_KEY trong .env")
     out_dir = Path(out_dir)
@@ -61,6 +67,44 @@ def generate_face_candidates(persona: Persona, n: int, settings: Settings, out_d
             download("fal", url, dst)
             ledger.add(CostEntry(run_id=run_id, item="face", provider="fal", units=1, unit="image", usd=USD_PER_IMAGE))
             files.append(dst)
+    return files
+
+
+def _run(cmd: list[str], env: dict) -> tuple[int, str]:
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    return r.returncode, (r.stderr or r.stdout)[-500:]
+
+
+def _mflux_bin(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin" / name
+    if local.exists():
+        return str(local)
+    raise ProviderError(f"mflux: không tìm thấy {name}. Cài: uv tool install mflux")
+
+
+def _faces_local(persona: Persona, n: int, settings: Settings, out_dir: Path, ledger: CostLedger, run_id: str,
+                 runner) -> list[Path]:
+    """Z-Image Turbo trên máy: một lần nạp model cho cả n ảnh (mỗi ảnh một seed)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seeds = random.sample(range(1, 2**31), n)
+    stem = f"{persona.id}_cand_{run_id}"
+    hf_home = Path(settings.mflux_hf_home).absolute()
+    env = {**os.environ, "HF_HOME": str(hf_home)}
+    if (hf_home / "hub").is_dir():  # đã tải model: không kiểm tra mạng mỗi lần chạy
+        env["HF_HUB_OFFLINE"] = "1"
+    saved = Path(settings.mflux_model_path).absolute()
+    model = ["--model", str(saved), "--base-model", "z-image-turbo"] if saved.is_dir() else ["-q", "8", "--low-ram"]
+    cmd = [_mflux_bin(settings.mflux_tool), *model, "--steps", "9", "--seed", *map(str, seeds),
+           "--width", "576", "--height", "1024", "--prompt", _prompt(persona), "--output", str(out_dir / f"{stem}.png")]
+    code, log = runner(cmd, env)
+    files = sorted(out_dir.glob(f"{stem}*.png"))
+    if code != 0 or not files:
+        raise ProviderError(f"mflux: tạo ảnh lỗi ({log})")
+    for _ in files:
+        ledger.add(CostEntry(run_id=run_id, item="face", provider="mflux", units=1, unit="image", usd=0))
     return files
 
 

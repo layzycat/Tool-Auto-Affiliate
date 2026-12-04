@@ -5,7 +5,12 @@ from affvid.config import Settings
 from affvid.tts.base import ProviderError, TTSProvider
 
 
+FREE_TTS = {"korva"}
+
+
 def get_tts(name: str, settings: Settings, **kwargs) -> TTSProvider:
+    if settings.free_only and name not in FREE_TTS:
+        raise ProviderError(f"{name}: dịch vụ trả phí, đang bật FREE_ONLY (dùng: {', '.join(sorted(FREE_TTS))})")
     if name == "fpt":
         if not settings.fpt_api_key:
             raise ProviderError("fpt: thiếu FPT_API_KEY trong .env")

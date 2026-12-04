@@ -180,3 +180,10 @@ def test_korva_missing_package_raises_provider_error(tmp_path, monkeypatch):
     with pytest.raises(ProviderError, match="korva"):
         get_tts("korva", Settings(_env_file=None)).synthesize(
             TEXT, tmp_path / "o.mp3", CostLedger(tmp_path / "c"), "r1", "x")
+
+
+@pytest.mark.parametrize("name", ["fpt", "elevenlabs"])
+def test_free_only_blocks_paid_tts(name):
+    s = Settings(_env_file=None, free_only=True, fpt_api_key="k", elevenlabs_api_key="k")
+    with pytest.raises(ProviderError, match="FREE_ONLY"):
+        get_tts(name, s)

@@ -89,3 +89,22 @@ def test_default_timeouts_allow_slow_queues():
     from affvid.lipsync.fal import FalLipsync
     from affvid.lipsync.heygen import HeyGenLipsync
     assert FalLipsync("k").timeout_s >= 900 and HeyGenLipsync("k").timeout_s >= 900
+
+
+def test_still_makes_9x16_video_matching_audio_at_zero_cost(tmp_path, media):
+    from affvid.media import probe_duration, probe_size
+    led = CostLedger(tmp_path / "c.jsonl")
+    clip = get_lipsync("still", Settings(_env_file=None)).animate(media / "face.png", media / "a.mp3",
+                                                                  tmp_path / "o.mp4", led, "r1", "intro")
+    assert probe_size(clip.path) == (1080, 1920)
+    assert abs(clip.duration_s - probe_duration(media / "a.mp3")) < 0.2
+    (e,) = led.entries()
+    assert e.provider == "still" and e.usd == 0
+
+
+@pytest.mark.parametrize("name", ["fal", "heygen"])
+def test_free_only_blocks_paid_lipsync(name):
+    s = Settings(_env_file=None, free_only=True, fal_api_key="fk", heygen_api_key="hk")
+    with pytest.raises(ProviderError, match="FREE_ONLY"):
+        get_lipsync(name, s)
+    assert get_lipsync("still", s).name == "still"

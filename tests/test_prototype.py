@@ -266,3 +266,20 @@ def test_lipsync_fails_on_holding_image_retries_with_face(setup, monkeypatch):
     monkeypatch.setattr(FakeLipsync, "animate", picky)
     report = _run(settings, product_dir, kols=["linh"])
     assert len(list(report.parent.glob("*.mp4"))) == 1 and "| không |" in report.read_text("utf-8")
+
+
+def test_cli_defaults_are_the_free_cheap_config(setup, monkeypatch):
+    settings, product_dir, _, _ = setup
+    seen = {}
+    monkeypatch.setattr(proto, "load_settings", lambda: settings)
+    monkeypatch.setattr(proto, "run_prototype", lambda d, tts, lip, s, **kw: seen.update(tts=tts, lip=lip, **kw)
+                        or (product_dir / "report.md"))
+    proto.main([str(product_dir), "--kol", "linh"])
+    assert seen["tts"] == ["korva"] and seen["lip"] == ["still"]
+    assert seen["styles"] == ["van_de_giai_phap"] and seen["holding"] is False
+
+
+def test_free_only_refuses_claude():
+    from affvid.config import Settings
+    with pytest.raises(ValueError, match="FREE_ONLY"):
+        proto._claude_client(Settings(_env_file=None, free_only=True, llm_provider="claude"))

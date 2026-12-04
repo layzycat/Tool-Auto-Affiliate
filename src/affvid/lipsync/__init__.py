@@ -6,7 +6,15 @@ from affvid.lipsync.base import LipsyncProvider
 from affvid.tts.base import ProviderError
 
 
+FREE_LIPSYNC = {"still"}
+
+
 def get_lipsync(name: str, settings: Settings, **kwargs) -> LipsyncProvider:
+    if settings.free_only and name not in FREE_LIPSYNC:
+        raise ProviderError(f"{name}: dịch vụ trả phí, đang bật FREE_ONLY (dùng: {', '.join(sorted(FREE_LIPSYNC))})")
+    if name == "still":
+        from affvid.lipsync.still import StillLipsync
+        return StillLipsync(**kwargs)
     if name == "fal":
         if not settings.fal_api_key:
             raise ProviderError("fal: thiếu FAL_API_KEY trong .env")

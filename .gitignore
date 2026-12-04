@@ -12,3 +12,4 @@ assets/music/*
 assets/sfx/*
 !assets/sfx/README.txt
 data/
+models/

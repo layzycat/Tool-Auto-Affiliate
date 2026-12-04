@@ -32,7 +32,7 @@ def make_holding_image(persona: Persona, product: Product, settings: Settings, c
     dst = cache_dir / f"{persona.id}_{product.slug}.png"
     if dst.exists():
         return dst
-    if not settings.fal_api_key:
+    if settings.free_only or not settings.fal_api_key:
         return None
     completed = False
     try:

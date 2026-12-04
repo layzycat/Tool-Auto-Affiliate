@@ -34,6 +34,8 @@ IDEAL_VND = (8_000, 11_000)  # mức lý tưởng cho 3-5 video/ngày
 
 
 def _claude_client(settings: Settings):
+    if settings.free_only and settings.llm_provider != "gemini":
+        raise ValueError("FREE_ONLY bật: đặt LLM_PROVIDER=gemini (Claude là dịch vụ trả phí)")
     if settings.llm_provider == "gemini":
         from affvid.llm import GeminiClient
         if not settings.gemini_api_key:
@@ -210,11 +212,12 @@ def _report(product, scripts, rows, shared, settings, ledger, run_id, errors) ->
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="affvid.prototype", description="Chạy bản thử video avatar")
     ap.add_argument("product_dir", type=Path)
-    ap.add_argument("--tts", nargs="+", default=["fpt", "elevenlabs"])
-    ap.add_argument("--lipsync", nargs="+", default=["fal", "heygen"])
-    ap.add_argument("--styles", nargs="+", default=None, choices=list(HOOK_STYLES),
-                    help="kiểu câu mở đầu; bỏ trống = cả 3")
-    ap.add_argument("--no-holding", action="store_true", help="không ghép ảnh KOL cầm sản phẩm")
+    # Mặc định là cấu hình rẻ nhất: 1 giọng, 1 avatar, 1 kiểu mở đầu. Muốn so sánh thì truyền thêm.
+    ap.add_argument("--tts", nargs="+", default=["korva"])
+    ap.add_argument("--lipsync", nargs="+", default=["still"])
+    ap.add_argument("--styles", nargs="+", default=["van_de_giai_phap"], choices=list(HOOK_STYLES),
+                    help="kiểu câu mở đầu (mặc định 1 kiểu; truyền cả 3 để thử A/B)")
+    ap.add_argument("--holding", action="store_true", help="ghép ảnh KOL cầm sản phẩm (fal, tốn tiền)")
     ap.add_argument("--kol", nargs="+", default=None, help="id KOL (linh minh). Bỏ trống = tự chọn theo sản phẩm")
     a = ap.parse_args(argv)
     settings = load_settings()
@@ -226,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     try:
         report = run_prototype(a.product_dir, a.tts, a.lipsync, settings, kols=a.kol, styles=a.styles,
-                               holding=not a.no_holding, store=store)
+                               holding=a.holding, store=store)
     except (FileNotFoundError, ValueError) as e:  # thiếu ảnh mặt, KOL không tồn tại, sản phẩm thiếu ảnh...
         print(f"Lỗi: {e}", file=sys.stderr)
         return 2
