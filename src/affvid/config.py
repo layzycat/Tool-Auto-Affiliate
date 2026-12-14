@@ -55,6 +55,14 @@ class Settings(BaseSettings):
     shopee_app_id: str | None = None
     shopee_secret: str | None = None
     shopee_endpoint: str = "https://open-api.affiliate.shopee.vn/graphql"
+    # Addlivetag Data API (WIN Finder): key tạo tại addlivetag.com → API Key.
+    # Nguồn dữ liệu sản phẩm thay Shopee Open API (Shopee đã từ chối mở quyền
+    # 2026-12-11). Chưa có key thì để trống — WIN Finder báo lỗi rõ ràng.
+    addlivetag_api_key: str | None = None
+    # Affiliate ID Shopee của Hà (dãy số trong portal, không phải mật khẩu):
+    # WIN Finder dùng để dựng link affiliate tự động qua addlivetag (affLink).
+    # Để trống thì WIN Finder chỉ tìm sản phẩm, link vẫn tạo tay.
+    shopee_affiliate_id: str | None = None
 
 
 def load_settings() -> Settings:
